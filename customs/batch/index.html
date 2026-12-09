@@ -459,9 +459,9 @@ async function runFilter() {
       const teur = String(get('TEUR_TOVIN')||'');
       const pieces = parseInt(get('PIECES')) || 0;
       
-      // בדוק חשד פיצול: CN/HK עם יותר מפריט אחד
+      // בדוק חשד פיצול: CN/HK עם יותר מ-2 פריטים
       let [level, reason] = getRisk(wg, teur);
-      if ((country === 'CN' || country === 'HK') && pieces > 1) {
+      if ((country === 'CN' || country === 'HK') && pieces > 2) {
         level = 'blue'; reason = `פקינג ליסט — ${country}, ${pieces} פריטים`;
       }
 
