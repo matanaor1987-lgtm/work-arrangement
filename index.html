@@ -791,13 +791,24 @@ function recalcVacationLive(){
       live[r.empId]={matched:false};
       return;
     }
+    // Optional per-employee override: the report didn't include schedule days from this date on
+    // (e.g. vacation taken early in the month that Focus hadn't recorded yet). Only moves the
+    // schedule cutoff — accrual months still follow the import date.
+    let cutM=baselineMonthIdx,cutD=baselineDay; // skip days on/before (cutM,cutD)
+    if(r.countFrom){
+      const cf=new Date(r.countFrom+'T00:00:00');
+      if(!isNaN(cf)&&cf.getFullYear()===vacYear){
+        const prev=new Date(cf.getFullYear(),cf.getMonth(),cf.getDate()-1);
+        if(prev.getFullYear()<vacYear){cutM=0;cutD=0;}else{cutM=prev.getMonth();cutD=prev.getDate();}
+      }
+    }
     let elapsedHoursSinceReport=0,futureHours=0;
-    for(let m=Math.max(0,baselineMonthIdx);m<12;m++){
+    for(let m=Math.max(0,cutM);m<12;m++){
       const dayMap=(monthData[m]&&monthData[m][name])||{};
       Object.entries(dayMap).forEach(([dayStr,h])=>{
         const day=parseInt(dayStr);
-        // Skip anything on/before the exact import moment — already reflected in the imported balance
-        if(m===baselineMonthIdx&&day<=baselineDay)return;
+        // Skip anything on/before the cutoff — already reflected in the imported balance
+        if(m===cutM&&day<=cutD)return;
         const isPastOrToday=(m<realMonthIdx)||(m===realMonthIdx&&day<=realDay);
         if(isPastOrToday) elapsedHoursSinceReport+=h; else futureHours+=h;
       });
@@ -3277,6 +3288,22 @@ window.debugVacationRow=function(empId){
   alert(msg);
 };
 
+window.setVacationCountFrom=async function(empId,name){
+  if(!db)return;
+  const r=(state.vacationData||{})[empId]||{};
+  const cur=r.countFrom?r.countFrom.split('-').reverse().slice(0,2).join('/'):'';
+  const v=prompt('ימי חופש של '+name+' שלא ירדו בדוח:\nלספור מהסידור החל מתאריך (DD/MM)\nריק = מיום הייבוא (ברירת מחדל)',cur);
+  if(v===null)return;
+  const t=v.trim();
+  if(!t){await set(ref(db,'vacationBalance/'+empId+'/countFrom'),null);showToast('↩️ חזר לספירה מיום הייבוא');return;}
+  const mm=t.match(/^(\d{1,2})[\/.](\d{1,2})$/);
+  if(!mm){alert('פורמט לא תקין. דוגמה: 01/12');return;}
+  const y=state.vacationScheduleYear||new Date().getFullYear();
+  const iso=y+'-'+mm[2].padStart(2,'0')+'-'+mm[1].padStart(2,'0');
+  await set(ref(db,'vacationBalance/'+empId+'/countFrom'),iso);
+  showToast('✓ '+name+': נספר מהסידור מ-'+mm[1].padStart(2,'0')+'/'+mm[2].padStart(2,'0'));
+};
+
 window.delVacationRecord=async function(empId,name){
   if(!db)return;
   if(!confirm('למחוק את רשומת החופשה של '+name+' (מספר עובד '+empId+')?'))return;
@@ -3356,6 +3383,7 @@ window.saveVacationImport=async function(){
       updates[r.empId+'/firstName']=r.firstName;
       updates[r.empId+'/lastName']=r.lastName;
       updates[r.empId+'/updatedAt']=r.updatedAt;
+      updates[r.empId+'/countFrom']=null; // a fresh report supersedes any manual cutoff
       if(!state.vacationData[r.empId]) newlyCreated.push(r.empId+' - '+r.firstName+' '+r.lastName);
     } else {
       updates[r.empId]=r;
@@ -3455,12 +3483,12 @@ function buildVacationMgr(){
               const rowBg=nowH<0?'#fff0f0':(atRisk?'#f8f0ff':'#fff');
               const fullName=(r.firstName||'')+' '+(r.lastName||'');
               return `<tr style="background:${rowBg};border-bottom:1px solid #f0f0f0">
-                <td style="padding:7px 8px;font-weight:700">${fullName}${unmatched?' <span title="לא מקושר לעובד בסידור" style="color:#c00;font-size:11px">🔗</span>':''}</td>
+                <td style="padding:7px 8px;font-weight:700">${fullName}${unmatched?' <span title="לא מקושר לעובד בסידור" style="color:#c00;font-size:11px">🔗</span>':''}${r.countFrom?` <span onclick="setVacationCountFrom('${r.empId}','${fullName.replace(/'/g,"\\'")}')" title="ימי חופש מהסידור נספרים מתאריך זה (לחץ לשינוי)" style="cursor:pointer;font-size:10px;font-weight:700;background:#fff7d6;color:#8a6d00;border:1px solid #f0d870;border-radius:4px;padding:0 4px">📅 מ-${r.countFrom.split('-').reverse().slice(0,2).join('/')}</span>`:''}</td>
                 <td style="padding:7px 8px;text-align:center;font-weight:800;color:${nowH<0?'#c00':'#1e7a3a'}">${fmtD(nowH)}</td>
                 <td style="padding:7px 8px;text-align:center;font-weight:700;color:${yearH<0?'#c00':'#333'}" title="${L&&L.matched?'נוצל מאז הדוח: '+fmtD(L.usedHoursSinceReport||0)+' י׳ | מתוכנן קדימה (השנה): '+fmtD(((L.futureHours||0)))+' י׳ | ינואר: '+fmtD(L.januaryHours||0)+' י׳':'לא מקושר'}">${fmtD(yearH)}</td>
                 <td style="padding:7px 8px;text-align:center;font-weight:700;color:#555">${schedHours>0?fmtD(schedHours):'—'}</td>
                 <td style="padding:7px 8px;text-align:center;font-weight:800;color:${atRisk?'#6b21a8':'#999'}">${atRisk?fmtD(forfH):'—'}</td>
-                <td style="padding:7px 8px;text-align:center"><button onclick="delVacationRecord('${r.empId}','${fullName.replace(/'/g,"\\'")}')" style="background:#fff0f0;border:1px solid #ffb0b0;border-radius:4px;color:#c00;cursor:pointer;padding:2px 7px;font-size:11px">✕</button> <button onclick='debugVacationRow(${JSON.stringify(r.empId)})' style="background:#eef;border:1px solid #99c;border-radius:4px;color:#339;cursor:pointer;padding:2px 6px;font-size:11px" title="הצג נתוני חישוב גולמיים">🐛</button></td>
+                <td style="padding:7px 8px;text-align:center"><button onclick="setVacationCountFrom('${r.empId}','${fullName.replace(/'/g,"\\'")}')" title="ימים שלא ירדו בדוח — לספור מהסידור החל מתאריך" style="background:#fff7d6;border:1px solid #f0d870;border-radius:4px;color:#8a6d00;cursor:pointer;padding:2px 6px;font-size:11px">📅</button> <button onclick="delVacationRecord('${r.empId}','${fullName.replace(/'/g,"\\'")}')" style="background:#fff0f0;border:1px solid #ffb0b0;border-radius:4px;color:#c00;cursor:pointer;padding:2px 7px;font-size:11px">✕</button> <button onclick='debugVacationRow(${JSON.stringify(r.empId)})' style="background:#eef;border:1px solid #99c;border-radius:4px;color:#339;cursor:pointer;padding:2px 6px;font-size:11px" title="הצג נתוני חישוב גולמיים">🐛</button></td>
               </tr>`;
             }).join('')}
           </tbody>
