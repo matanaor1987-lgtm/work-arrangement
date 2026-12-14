@@ -2542,7 +2542,7 @@ function buildEmpSelectModal(){
 
 function buildEmpRequestsModal(empName, empRole){
   const myReqs=(window._allRequests||[]).filter(r=>r.empName===empName);
-  const REQ_TYPES=['חופש','חופשה רציפה','יציאה מוקדמת','איחור','שינוי משמרת','בקשת סבב','אחר'];
+  const REQ_TYPES=['חופש','חופשה רציפה','מילואים','יציאה מוקדמת','איחור','שינוי משמרת','בקשת סבב','אחר'];
   return `<div class="req-modal" onclick="if(event.target===this)closeReqModal()">
     <div class="req-box">
       <h2>📋 ${empName} — בקשות ואילוצים</h2>
@@ -2877,13 +2877,13 @@ window.cancelRequest=function(id){
 
 window._onReqTypeChange=function(){
   const t=document.getElementById('req-type').value;
-  const isRange=t==='חופשה רציפה';
+  const isRange=t==='חופשה רציפה'||t==='מילואים';
   document.getElementById('req-date-single').style.display=isRange?'none':'block';
   document.getElementById('req-date-range').style.display=isRange?'block':'none';
 };
 window.submitRequest=function(empName,role){
   const type=document.getElementById('req-type').value;
-  const isRange=type==='חופשה רציפה';
+  const isRange=type==='חופשה רציפה'||type==='מילואים';
   let date='',dateTo='';
   if(isRange){
     date=document.getElementById('req-date-from').value;
@@ -2918,10 +2918,11 @@ window.handleRequest=function(id,status){
   }
   if(status==='approved'&&req){
     const isOff=req.type==='חופש'||req.type==='יום חופש'||req.type==='חופשה';
-    const isMultiOff=req.type==='חופשה רציפה';
+    const isMil=req.type==='מילואים';
+    const isMultiOff=req.type==='חופשה רציפה'||isMil;
     const isSabab=req.type==='בקשת סבב';
     if((isOff||isMultiOff||isSabab)&&req.date){
-      const shiftKey=isSabab?'SAB':'OFF';
+      const shiftKey=isSabab?'SAB':isMil?'MIL':'OFF';
       let daysApplied=0;
       if(isMultiOff&&req.dateTo){
         // Parse dates as local (avoid UTC offset bug) by splitting manually
@@ -2971,7 +2972,7 @@ window.handleRequest=function(id,status){
               render();
             }
           });
-          showToast('✅ אושר + '+(isSabab?'סבב':'חופש')+' עודכן בסידור ליום '+dayNum);
+          showToast('✅ אושר + '+(isSabab?'סבב':isMil?'מילואים':'חופש')+' עודכן בסידור ליום '+dayNum);
         } else {
           showToast('✅ הבקשה אושרה');
         }
@@ -2986,7 +2987,7 @@ window.handleRequest=function(id,status){
     const phone=getEmpPhone(req.empName);
     if(phone){
       if(confirm(`לשלוח הודעת WhatsApp ל${req.empName} על ${status==='approved'?'אישור':'דחיית'} הבקשה?`)){
-        window.sendRequestWhatsApp(req.empName,phone,status,req.type,req.date);
+        window.sendRequestWhatsApp(req.empName,phone,status,req.type,req.date+(req.dateTo?' עד '+req.dateTo:''));
       }
     }
   }
