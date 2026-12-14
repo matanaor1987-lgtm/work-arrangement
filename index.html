@@ -682,6 +682,23 @@ function listenToData(){
     recalcVacationLive();
     render();
   });
+  // One-time fix (Dec 2026): Ayala & Yitav took vacation early in December that the imported
+  // report didn't include — count their December schedule days from 1/12. Runs once, guarded by a flag.
+  get(ref(db,'migrations/countFrom_2026_12')).then(async fs=>{
+    if(fs.val())return;
+    const vs=await get(ref(db,'vacationBalance'));
+    const all=vs.val()||{};
+    const empIdToName={};employees.forEach(e=>{if(e.empId)empIdToName[e.empId]=e.name;});
+    const hit=n=>/^(איילה|אילה|ייטב|יטב)(\s|$)/.test((n||'').trim());
+    const upd={};const who=[];
+    Object.entries(all).forEach(([id,r])=>{
+      if(r.countFrom)return;
+      if(hit(r.firstName)||hit(empIdToName[id])){upd[id+'/countFrom']='2026-12-01';who.push((r.firstName||'')+' '+(r.lastName||''));}
+    });
+    if(who.length){await update(ref(db,'vacationBalance'),upd);}
+    await set(ref(db,'migrations/countFrom_2026_12'),{at:Date.now(),who});
+    if(who.length)showToast('✓ עודכנה ספירת חופשה מ-01/12: '+who.join(', '));
+  }).catch(e=>console.warn('countFrom migration',e));
   onValue(ref(db,'teamMsg'),(snap)=>{
     state.teamMsg=snap.val()||'';
     render();
