@@ -816,7 +816,10 @@ function recalcVacationLive(){
       });
     }
     const monthsSinceReport=Math.max(0,realMonthIdx-baselineMonthIdx);
-    const monthsToYearEnd=Math.max(0,11-baselineMonthIdx);
+    // Accrual for a month is paid in the NEXT month's payslip, so the report never includes the import
+    // month's own accrual. Through end of January we get the accrual for every month from the import
+    // month through December (December's arrives with January's payslip).
+    const monthsToYearEnd=Math.max(0,12-baselineMonthIdx);
     const newBalanceLive=baseline+monthlyRate*monthsSinceReport-elapsedHoursSinceReport;
     const projectedYearEnd=baseline+monthlyRate*monthsToYearEnd-(elapsedHoursSinceReport+futureHours);
     // Contracts run monthly, so this year's leftover balance can still be used up in January
