@@ -682,23 +682,6 @@ function listenToData(){
     recalcVacationLive();
     render();
   });
-  // One-time fix (Dec 2026): Ayala & Yitav took vacation early in December that the imported
-  // report didn't include — count their December schedule days from 1/12. Runs once, guarded by a flag.
-  get(ref(db,'migrations/countFrom_2026_12')).then(async fs=>{
-    if(fs.val())return;
-    const vs=await get(ref(db,'vacationBalance'));
-    const all=vs.val()||{};
-    const empIdToName={};employees.forEach(e=>{if(e.empId)empIdToName[e.empId]=e.name;});
-    const hit=n=>/^(איילה|אילה|ייטב|יטב)(\s|$)/.test((n||'').trim());
-    const upd={};const who=[];
-    Object.entries(all).forEach(([id,r])=>{
-      if(r.countFrom)return;
-      if(hit(r.firstName)||hit(empIdToName[id])){upd[id+'/countFrom']='2026-12-01';who.push((r.firstName||'')+' '+(r.lastName||''));}
-    });
-    if(who.length){await update(ref(db,'vacationBalance'),upd);}
-    await set(ref(db,'migrations/countFrom_2026_12'),{at:Date.now(),who});
-    if(who.length)showToast('✓ עודכנה ספירת חופשה מ-01/12: '+who.join(', '));
-  }).catch(e=>console.warn('countFrom migration',e));
   onValue(ref(db,'teamMsg'),(snap)=>{
     state.teamMsg=snap.val()||'';
     render();
@@ -811,7 +794,9 @@ function recalcVacationLive(){
     // Optional per-employee override: the report didn't include schedule days from this date on
     // (e.g. vacation taken early in the month that Focus hadn't recorded yet). Only moves the
     // schedule cutoff — accrual months still follow the import date.
-    let cutM=baselineMonthIdx,cutD=baselineDay; // skip days on/before (cutM,cutD)
+    // Payslip closes on the 1st, so the Focus report never includes vacation from the import month itself —
+    // count the whole import month from the schedule (from day 1). Accrual months still follow the import date.
+    let cutM=baselineMonthIdx,cutD=0; // skip days on/before (cutM,cutD)
     if(r.countFrom){
       const cf=new Date(r.countFrom+'T00:00:00');
       if(!isNaN(cf)&&cf.getFullYear()===vacYear){
@@ -3309,10 +3294,10 @@ window.setVacationCountFrom=async function(empId,name){
   if(!db)return;
   const r=(state.vacationData||{})[empId]||{};
   const cur=r.countFrom?r.countFrom.split('-').reverse().slice(0,2).join('/'):'';
-  const v=prompt('ימי חופש של '+name+' שלא ירדו בדוח:\nלספור מהסידור החל מתאריך (DD/MM)\nריק = מיום הייבוא (ברירת מחדל)',cur);
+  const v=prompt('ימי חופש של '+name+' שלא ירדו בדוח:\nלספור מהסידור החל מתאריך (DD/MM)\nריק = מה-1 לחודש הייבוא (ברירת מחדל)',cur);
   if(v===null)return;
   const t=v.trim();
-  if(!t){await set(ref(db,'vacationBalance/'+empId+'/countFrom'),null);showToast('↩️ חזר לספירה מיום הייבוא');return;}
+  if(!t){await set(ref(db,'vacationBalance/'+empId+'/countFrom'),null);showToast('↩️ חזר לספירה מה-1 לחודש');return;}
   const mm=t.match(/^(\d{1,2})[\/.](\d{1,2})$/);
   if(!mm){alert('פורמט לא תקין. דוגמה: 01/12');return;}
   const y=state.vacationScheduleYear||new Date().getFullYear();
