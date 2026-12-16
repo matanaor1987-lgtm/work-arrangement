@@ -601,7 +601,7 @@ function initFirebase(cfg){
           }
           state.mode=user.uid===state.adminUid?"admin":"view";
           if(state.mode==="admin"&&state.adminUid==="password-admin") state.mode="admin";
-          render();
+          applyWfhPresets();render();
         });
       } else {
         state.mode="view";
@@ -660,7 +660,7 @@ function listenToData(){
     const data=snap.val();
     if(data&&Array.isArray(data)&&data.length>0){employees=mergeBirthdays(data);}
     else{employees=mergeBirthdays(JSON.parse(JSON.stringify(EMPLOYEES_DEFAULT)));}
-    recalcVacationLive();render();
+    applyWfhPresets();recalcVacationLive();render();
   });
   onValue(ref(db,'shifts'),(snap)=>{
     const data=snap.val();
@@ -977,6 +977,27 @@ function shiftInfo(k){return SHIFTS.find(s=>s.key===k)||SHIFTS[SHIFTS.length-1];
 // ===== WFH — יום עבודה מהבית (מ-1.1.2027, שלישי/חמישי) =====
 // state.wfh["שם|יום"]: 'H' = שובץ אוטומטית לבית | 'MH' = בית ידני (נעול) | 'MO' = משרד ידני (נעול)
 // employees[i].wfhRule: '' = גמיש | 2 = רק שלישי | 4 = רק חמישי | 'X' = פטור (תמיד משרד)
+//   'A' = לסירוגין: חמישי בשבוע של wfhAlt (תאריך חמישי, YYYY-MM-DD), שלישי בשבוע שאחריו, וחוזר חלילה
+const WFH_ALT_DEFAULT='2026-12-17';
+// היום הקבוע של העובד בשבוע שבו נמצא היום d בחודש המוצג: 2 / 4 / null (גמיש)
+function wfhFixedDay(e,d){
+  const r=String(e.wfhRule);
+  if(r==='2'||r==='4') return parseInt(r);
+  if(r!=='A') return null;
+  const sunOf=dt=>{const x=new Date(dt.getFullYear(),dt.getMonth(),dt.getDate());x.setDate(x.getDate()-x.getDay());return x;};
+  const a=(e.wfhAlt||WFH_ALT_DEFAULT).split('-').map(Number);
+  const wk=Math.round((sunOf(new Date(state.year,state.month,d))-sunOf(new Date(a[0],a[1]-1,a[2])))/(7*864e5));
+  return ((wk%2)+2)%2===0?4:2;
+}
+function wfhIsFlex(e){return e.wfhRule!=='X'&&!['2','4','A'].includes(String(e.wfhRule));}
+// עדכונים קבועים שהוזנו פעם אחת (לא דורסים שינוי מאוחר יותר במסך ניהול עובדים)
+const WFH_PRESETS={'איילה':{wfhRule:2},'דלית':{wfhRule:'A',wfhAlt:'2026-12-17'}};
+function applyWfhPresets(){
+  if(state.mode!=='admin'||!db) return;
+  let ch=false;
+  employees.forEach(e=>{const p=WFH_PRESETS[e.name];if(p&&!e.wfhPreset1){Object.assign(e,p);e.wfhPreset1=true;ch=true;}});
+  if(ch) saveEmployeesToCloud();
+}
 const WFH_START=new Date(2027,0,1);
 // false = עבודה מהבית מוצגת רק למנהל (עוד לא פורסם לעובדים). להפוך ל-true כשמפרסמים.
 const WFH_PUBLIC=false;
@@ -1065,8 +1086,8 @@ function wfhMonthSummary(){
       if(!has&&(tueOut||thuOut))return; // שבוע שחוצה חודש — נספר בחודש הסמוך
       entitled++;
       if(has){used++;return;}
-      const rd=String(e.wfhRule);
-      const reason=(rd==='2'||rd==='4')&&!days.some(d=>String(ilWD(state.year,state.month,d))===rd&&isWorkingShift(getShift(e.name,d)))?'אילוץ — לא עבד ביום שלו'
+      const rd=wfhFixedDay(e,wk[0]);
+      const reason=rd&&!days.some(d=>ilWD(state.year,state.month,d)===rd&&isWorkingShift(getShift(e.name,d)))?'אילוץ — לא עבד ביום שלו'
         :days.some(d=>(state.wfh||{})[e.name+'|'+d]==='MO')?'נעול ידנית למשרד':'לא היה מקום — שמירה על חצי במשרד';
       exc.push({n:e.name,d:days[0],r:reason});
     });
@@ -1119,7 +1140,7 @@ window.autoAssignWfh=async function(){
     if(weekDays.some(d=>wfh[e.name+'|'+d]==='MH')) return null;
     if(tueOut&&sun+2<1&&prevHome(e.name,pn+sun+2)) return null;
     let cands=days.filter(d=>isWorkingShift(getShift(e.name,d))&&wfh[e.name+'|'+d]!=='MO'&&!isEarlyHome(e.name,d));
-    if(e.wfhRule===2||e.wfhRule===4||e.wfhRule==='2'||e.wfhRule==='4'){const rd=parseInt(e.wfhRule);cands=cands.filter(d=>ilWD(state.year,state.month,d)===rd);}
+    {const rd=wfhFixedDay(e,weekDays[0]);if(rd)cands=cands.filter(d=>ilWD(state.year,state.month,d)===rd);}
     if(!cands.length) return null;
     return {cands,low:weekDays.some(d=>isEarlyHome(e.name,d))};
   };
@@ -1146,7 +1167,7 @@ window.autoAssignWfh=async function(){
         const other=days.find(x=>x!==d);
         const athome=employees.filter(e=>wfh[key(e.name,d)]==='H');
         // הוגנות: מחמישי מזיזים קודם את מי שקיבל הכי הרבה ימי חמישי
-        athome.sort((a,b)=>isThu(d)?thuOf(b.name)-thuOf(a.name):thuOf(a.name)-thuOf(b.name));
+        athome.sort((a,b)=>(wfhIsFlex(a)?0:1)-(wfhIsFlex(b)?0:1)||(isThu(d)?thuOf(b.name)-thuOf(a.name):thuOf(a.name)-thuOf(b.name)));
         for(const e of athome){
           if(cap[d]>=0) break;
           const el=eligible(e,wi,days,tueOut,sun);
@@ -1188,10 +1209,7 @@ window.autoAssignWfh=async function(){
       const earlyOther=weekDays.some(d=>isEarlyHome(e.name,d));
       if(tueOut&&sun+2<1&&prevHome(e.name,pn+sun+2)) return; // כבר היה בבית בשלישי (חודש קודם)
       let cands=days.filter(d=>isWorkingShift(getShift(e.name,d))&&wfh[e.name+'|'+d]!=='MO'&&!isEarlyHome(e.name,d));
-      if(e.wfhRule===2||e.wfhRule===4||e.wfhRule==='2'||e.wfhRule==='4'){
-        const rd=parseInt(e.wfhRule);
-        cands=cands.filter(d=>ilWD(state.year,state.month,d)===rd);
-      }
+      {const rd=wfhFixedDay(e,weekDays[0]);if(rd)cands=cands.filter(d=>ilWD(state.year,state.month,d)===rd);}
       if(!cands.length) return;
       if(earlyOther){low.push({e,cands});return;}
       (cands.length===1?forced:flex).push({e,cands});
@@ -1318,12 +1336,12 @@ window.goToDay=function(d){
   const wi=getWeeks().findIndex(w=>w.some(x=>x.d===d));
   state.weekView=true;state.weekOffset=Math.max(0,wi);render();
 };
-const WFH_RULES=[['','🔄 גמיש'],['2','🏠 רק שלישי'],['4','🏠 רק חמישי'],['X','🏢 תמיד משרד']];
+const WFH_RULES=[['','🔄 גמיש'],['2','🏠 רק שלישי'],['4','🏠 רק חמישי'],['A','🔁 לסירוגין ה׳/ג׳'],['X','🏢 תמיד משרד']];
 function wfhRuleSelect(id,val,extra){
   const v=val===undefined||val===null?'':String(val);
   return `<select id="${id}" ${extra||''} title="יום בית" style="padding:6px;border:1px solid #d0d7e8;border-radius:6px;font-family:inherit;font-size:12px">${WFH_RULES.map(([k,l])=>`<option value="${k}" ${v===k?'selected':''}>${l}</option>`).join('')}</select>`;
 }
-function wfhParseRule(v){return v==='2'?2:v==='4'?4:v==='X'?'X':'';}
+function wfhParseRule(v){return v==='2'?2:v==='4'?4:v==='X'?'X':v==='A'?'A':'';}
 window._pickLoc=function(v){if(state.popup){state.popup.loc=v;render();}};
 // ===== פאנל נתוני עבודה מהבית (במקום טבלת ימים לפי שבוע) =====
 function buildWfhPanel(emps,isAdmin){
@@ -1338,7 +1356,7 @@ function buildWfhPanel(emps,isAdmin){
   let homeTotal=0,officeSum=0,totalSum=0,low=0;
   wfhDaysAll.forEach(({d})=>{const p=dayPresence(d);homeTotal+=p.home;officeSum+=p.office;totalSum+=p.total;if(p.home&&!wfhOk(p))low++;});
   const officePct=totalSum?Math.round(officeSum/totalSum*100):0;
-  const flexEmps=employees.filter(e=>e.wfhRule!=='X'&&e.wfhRule!==2&&e.wfhRule!==4&&e.wfhRule!=='2'&&e.wfhRule!=='4');
+  const flexEmps=employees.filter(wfhIsFlex);
   const ytd={};employees.forEach(e=>{ytd[e.name]=wfhYearThu(e.name);});
   const flexVals=flexEmps.map(e=>ytd[e.name]);
   const gap=flexVals.length?Math.max(...flexVals)-Math.min(...flexVals):0;
@@ -1346,7 +1364,7 @@ function buildWfhPanel(emps,isAdmin){
   const maxYtd=Math.max(1,...Object.values(ytd));
   const {noHome}=wfhMonthIssues();
   const kpi=(val,lbl,cls)=>`<div class="wfhp-kpi ${cls||''}"><div class="v">${val}</div><div class="l">${lbl}</div></div>`;
-  const ruleLbl=r=>r==='X'?'🏢 תמיד משרד':String(r)==='2'?'רק ג׳':String(r)==='4'?'רק ה׳':'גמיש';
+  const ruleLbl=r=>r==='X'?'🏢 תמיד משרד':String(r)==='2'?'רק ג׳':String(r)==='4'?'רק ה׳':r==='A'?'לסירוגין ה׳/ג׳':'גמיש';
   const stats=wfhMonthStats();
   const rows=emps.map(e=>{
     const ex=e.wfhRule==='X';
@@ -1420,7 +1438,7 @@ function buildWfhReport(){
   const pct=S.total?Math.round(S.office/S.total*100):null;
   const util=S.ent?Math.round(S.used/S.ent*100):null;
   // הוגנות בתקופה: ימי חמישי לכל עובד גמיש
-  const flex=employees.filter(e=>e.wfhRule!=='X'&&!['2','4'].includes(String(e.wfhRule)));
+  const flex=employees.filter(wfhIsFlex);
   const thu=flex.map(e=>({n:e.name,v:rows.reduce((a,{r})=>a+((r[e.name]||{}).h||0),0)})).sort((a,b)=>b.v-a.v);
   const vals=thu.map(x=>x.v);
   const gap=vals.length?Math.max(...vals)-Math.min(...vals):0;
@@ -2291,7 +2309,7 @@ function buildEmpMgr(){
     <div class="emp-mgr-box">
       <h2>👥 ניהול עובדים</h2>
       <div style="margin-bottom:8px;font-size:12px;color:#888">ערוך שמות ותפקידים, הוסף או הסר עובדים</div>
-      <div class="wfh-bal"><b>🏠 יום בית</b> — ברירת מחדל "גמיש": החלוקה האוטומטית בוחרת שלישי או חמישי. אפשר לסמן אילוץ קבוע (רק שלישי / רק חמישי), או "תמיד משרד" לעובד שמעדיף לא לעבוד מהבית. משמרת שמתחילה ב-05 היא תמיד מהבית ונספרת כיום הבית של אותו שבוע. <span style="color:#888">בתוקף מ-1.1.2027</span></div>
+      <div class="wfh-bal"><b>🏠 יום בית</b> — ברירת מחדל "גמיש": החלוקה האוטומטית בוחרת שלישי או חמישי. אפשר לסמן אילוץ קבוע (רק שלישי / רק חמישי / לסירוגין — חמישי בשבוע אחד ושלישי בשבוע שאחריו), או "תמיד משרד" לעובד שמעדיף לא לעבוד מהבית. משמרת שמתחילה ב-05 היא תמיד מהבית ונספרת כיום הבית של אותו שבוע. <span style="color:#888">בתוקף מ-1.1.2027</span></div>
       ${employees.map((emp,i)=>{
         return `<div class="emp-mgr-row">
           <input id="emp-name-${i}" value="${emp.name}" placeholder="שם">
@@ -3067,6 +3085,7 @@ window.doPasswordLogin=function(){
   if(pwd.value===ADMIN_PASSWORD){
     state.mode='admin';
     state.adminUid='password-admin';
+    setTimeout(applyWfhPresets,0);
     state.empView=false;
     state.personalEmp='';
     showToast('✓ נכנסת כמנהל');
