@@ -989,9 +989,20 @@ function wfhFixedDay(e,d){
   const wk=Math.round((sunOf(new Date(state.year,state.month,d))-sunOf(new Date(a[0],a[1]-1,a[2])))/(7*864e5));
   return ((wk%2)+2)%2===0?4:2;
 }
-function wfhIsFlex(e){return e.wfhRule!=='X'&&!['2','4','A'].includes(String(e.wfhRule));}
+function wfhIsFlex(e){return e.wfhRule!=='X'&&!['2','4','A','S2'].includes(String(e.wfhRule));}
+// 'S2' = מעדיף שלישי: בית רק בשלישי, אבל בלי עדיפות — מקבל רק אם מגיע לו לפי הוגנות
+function wfhSoftDay(e){return e.wfhRule==='S2'?2:null;}
+// כמה ימי בית (שלישי+חמישי, בלי 05) כל עובד קיבל בחודשים קודמים — להוגנות כשאין מקום לכולם
+function wfhHomeHistory(){
+  const curKey=state.year+'_'+state.month, h={};
+  Object.entries(state.wfhStats||{}).forEach(([mk,row])=>{
+    if(mk===curKey) return;
+    Object.entries(row||{}).forEach(([n,c])=>{if(n[0]!=='_')h[n]=(h[n]||0)+((c&&c.t)||0)+((c&&c.h)||0);});
+  });
+  return h;
+}
 // עדכונים קבועים שהוזנו פעם אחת (לא דורסים שינוי מאוחר יותר במסך ניהול עובדים)
-const WFH_PRESETS={'איילה':{wfhRule:2},'דלית':{wfhRule:'A',wfhAlt:'2026-12-17'},'צאלה':{wfhRule:2},'חגי':{wfhRule:'X',earlyOffice:true},'אייל':{wfhRule:2}};
+const WFH_PRESETS={'איילה':{wfhRule:2},'דלית':{wfhRule:'A',wfhAlt:'2026-12-17'},'צאלה':{wfhRule:2},'חגי':{wfhRule:'X',earlyOffice:true},'אייל':{wfhRule:2},'ליאור':{wfhRule:'S2'}};
 function applyWfhPresets(){
   if(state.mode!=='admin'||!db) return;
   let ch=false;
@@ -1088,7 +1099,7 @@ function wfhMonthSummary(){
       if(!has&&(tueOut||thuOut))return; // שבוע שחוצה חודש — נספר בחודש הסמוך
       entitled++;
       if(has){used++;return;}
-      const rd=wfhFixedDay(e,wk[0]);
+      const rd=wfhFixedDay(e,wk[0])||wfhSoftDay(e);
       const reason=rd&&!days.some(d=>ilWD(state.year,state.month,d)===rd&&isWorkingShift(getShift(e.name,d)))?'אילוץ — לא עבד ביום שלו'
         :days.some(d=>(state.wfh||{})[e.name+'|'+d]==='MO')?'נעול ידנית למשרד':'לא היה מקום — שמירה על חצי במשרד';
       exc.push({n:e.name,d:days[0],r:reason});
@@ -1120,7 +1131,7 @@ window.autoAssignWfh=async function(){
   state.wfh=JSON.parse(JSON.stringify(orig));
   const wfh=state.wfh;
   if(!repair) Object.keys(wfh).forEach(k=>{if(wfh[k]==='H')delete wfh[k];});
-  const thuHist=wfhThuHistory();
+  const thuHist=wfhThuHistory(),homeHist=wfhHomeHistory();
   const thuNow={};
   // שבוע שמתחיל בחודש הקודם: מי שכבר היה בבית בשלישי של אותו שבוע — לא מקבל עוד יום
   const pm=state.month===0?11:state.month-1, py=state.month===0?state.year-1:state.year;
@@ -1142,7 +1153,7 @@ window.autoAssignWfh=async function(){
     if(weekDays.some(d=>wfh[e.name+'|'+d]==='MH')) return null;
     if(tueOut&&sun+2<1&&prevHome(e.name,pn+sun+2)) return null;
     let cands=days.filter(d=>isWorkingShift(getShift(e.name,d))&&wfh[e.name+'|'+d]!=='MO'&&!isEarlyHome(e.name,d));
-    {const rd=wfhFixedDay(e,weekDays[0]);if(rd)cands=cands.filter(d=>ilWD(state.year,state.month,d)===rd);}
+    {const rd=wfhFixedDay(e,weekDays[0])||wfhSoftDay(e);if(rd)cands=cands.filter(d=>ilWD(state.year,state.month,d)===rd);}
     if(!cands.length) return null;
     return {cands,low:weekDays.some(d=>isEarlyHome(e.name,d))};
   };
@@ -1188,7 +1199,7 @@ window.autoAssignWfh=async function(){
         if(days.some(d=>isHome(e.name,d))) return;
         need.push({e,cands:el.cands});
       });
-      need.sort((a,b)=>thuOf(a.e.name)-thuOf(b.e.name));
+      need.sort((a,b)=>(homeHist[a.e.name]||0)-(homeHist[b.e.name]||0)||thuOf(a.e.name)-thuOf(b.e.name));
       need.forEach(({e,cands})=>{
         const opts=cands.filter(d=>cap[d]>0);
         if(!opts.length) return;
@@ -1202,7 +1213,7 @@ window.autoAssignWfh=async function(){
     // קיבולת: כמה מותר בבית בכל יום
     const cap={};
     days.forEach(d=>{const p=dayPresence(d);cap[d]=p.total-Math.floor(p.total/2)-p.home;});
-    const forced=[],flex=[],low=[];
+    const forced=[],flex=[],low=[],soft=[];
     employees.forEach(e=>{
       if(e.wfhRule==='X') return;
       const weekDays=getWeeks()[wi].map(x=>x.d);
@@ -1211,10 +1222,10 @@ window.autoAssignWfh=async function(){
       const earlyOther=weekDays.some(d=>isEarlyHome(e.name,d));
       if(tueOut&&sun+2<1&&prevHome(e.name,pn+sun+2)) return; // כבר היה בבית בשלישי (חודש קודם)
       let cands=days.filter(d=>isWorkingShift(getShift(e.name,d))&&wfh[e.name+'|'+d]!=='MO'&&!isEarlyHome(e.name,d));
-      {const rd=wfhFixedDay(e,weekDays[0]);if(rd)cands=cands.filter(d=>ilWD(state.year,state.month,d)===rd);}
+      {const rd=wfhFixedDay(e,weekDays[0])||wfhSoftDay(e);if(rd)cands=cands.filter(d=>ilWD(state.year,state.month,d)===rd);}
       if(!cands.length) return;
       if(earlyOther){low.push({e,cands});return;}
-      (cands.length===1?forced:flex).push({e,cands});
+      (wfhSoftDay(e)?soft:cands.length===1?forced:flex).push({e,cands});
     });
     const assign=(e,d)=>{wfh[e.name+'|'+d]='H';cap[d]--;if(ilWD(state.year,state.month,d)===4)thuNow[e.name]=(thuNow[e.name]||0)+1;};
     forced.forEach(({e,cands})=>{if(cap[cands[0]]>0)assign(e,cands[0]);});
@@ -1223,7 +1234,20 @@ window.autoAssignWfh=async function(){
     const thuOf=n=>(thuHist[n]||0)+(thuNow[n]||0);
     flex.forEach(f=>{f.tie=Math.random();});
     flex.sort((x,y)=>thuOf(x.e.name)-thuOf(y.e.name)||x.tie-y.tie);
-    const both=flex.filter(f=>f.cands.length===2);
+    let both=flex.filter(f=>f.cands.length===2);
+    // "מעדיף שלישי": נכנס לתור ההוגנות יחד עם הגמישים. אם אין מקום לכולם — מי שקיבל הכי הרבה ימי בית עד היום נשאר במשרד
+    if(soft.length){
+      const homeOf=n=>homeHist[n]||0;
+      const room=Math.max(0,cap[days[0]]||0)+Math.max(0,cap[days[1]]||0);
+      const pool=[...both,...soft];
+      if(pool.length>room){
+        pool.sort((x,y)=>homeOf(y.e.name)-homeOf(x.e.name)||(y.tie||0)-(x.tie||0));
+        const out=new Set(pool.slice(0,pool.length-room));
+        both=both.filter(f=>!out.has(f));
+        soft.splice(0,soft.length,...soft.filter(f=>!out.has(f)));
+      }
+      soft.forEach(({e,cands})=>{if(cap[cands[0]]>0)assign(e,cands[0]);});
+    }
     if(both.length){
       const [tue,thu]=both[0].cands.slice().sort((x,y)=>ilWD(state.year,state.month,x)-ilWD(state.year,state.month,y));
       const ct=Math.max(0,cap[tue]),ch=Math.max(0,cap[thu]),n=both.length;
@@ -1338,12 +1362,12 @@ window.goToDay=function(d){
   const wi=getWeeks().findIndex(w=>w.some(x=>x.d===d));
   state.weekView=true;state.weekOffset=Math.max(0,wi);render();
 };
-const WFH_RULES=[['','🔄 גמיש'],['2','🏠 רק שלישי'],['4','🏠 רק חמישי'],['A','🔁 לסירוגין ה׳/ג׳'],['X','🏢 תמיד משרד'],['XO','🏢 תמיד משרד (גם ב-05)']];
+const WFH_RULES=[['','🔄 גמיש'],['2','🏠 רק שלישי'],['4','🏠 רק חמישי'],['S2','🏠 מעדיף שלישי (לפי הוגנות)'],['A','🔁 לסירוגין ה׳/ג׳'],['X','🏢 תמיד משרד'],['XO','🏢 תמיד משרד (גם ב-05)']];
 function wfhRuleSelect(id,val,extra){
   const v=val===undefined||val===null?'':String(val);
   return `<select id="${id}" ${extra||''} title="יום בית" style="padding:6px;border:1px solid #d0d7e8;border-radius:6px;font-family:inherit;font-size:12px">${WFH_RULES.map(([k,l])=>`<option value="${k}" ${v===k?'selected':''}>${l}</option>`).join('')}</select>`;
 }
-function wfhParseRule(v){return v==='2'?2:v==='4'?4:v==='X'||v==='XO'?'X':v==='A'?'A':'';}
+function wfhParseRule(v){return v==='2'?2:v==='4'?4:v==='X'||v==='XO'?'X':v==='A'?'A':v==='S2'?'S2':'';}
 window._pickLoc=function(v){if(state.popup){state.popup.loc=v;render();}};
 // ===== פאנל נתוני עבודה מהבית (במקום טבלת ימים לפי שבוע) =====
 function buildWfhPanel(emps,isAdmin){
@@ -1366,7 +1390,7 @@ function buildWfhPanel(emps,isAdmin){
   const maxYtd=Math.max(1,...Object.values(ytd));
   const {noHome}=wfhMonthIssues();
   const kpi=(val,lbl,cls)=>`<div class="wfhp-kpi ${cls||''}"><div class="v">${val}</div><div class="l">${lbl}</div></div>`;
-  const ruleLbl=r=>r==='XO'?'🏢 תמיד משרד (גם 05)':r==='X'?'🏢 תמיד משרד':String(r)==='2'?'רק ג׳':String(r)==='4'?'רק ה׳':r==='A'?'לסירוגין ה׳/ג׳':'גמיש';
+  const ruleLbl=r=>r==='XO'?'🏢 תמיד משרד (גם 05)':r==='X'?'🏢 תמיד משרד':String(r)==='2'?'רק ג׳':String(r)==='4'?'רק ה׳':r==='A'?'לסירוגין ה׳/ג׳':r==='S2'?'מעדיף ג׳':'גמיש';
   const stats=wfhMonthStats();
   const rows=emps.map(e=>{
     const ex=e.wfhRule==='X';
