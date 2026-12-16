@@ -991,7 +991,7 @@ function wfhFixedDay(e,d){
 }
 function wfhIsFlex(e){return e.wfhRule!=='X'&&!['2','4','A'].includes(String(e.wfhRule));}
 // עדכונים קבועים שהוזנו פעם אחת (לא דורסים שינוי מאוחר יותר במסך ניהול עובדים)
-const WFH_PRESETS={'איילה':{wfhRule:2},'דלית':{wfhRule:'A',wfhAlt:'2026-12-17'},'צאלה':{wfhRule:2},'חגי':{wfhRule:'X',earlyOffice:true}};
+const WFH_PRESETS={'איילה':{wfhRule:2},'דלית':{wfhRule:'A',wfhAlt:'2026-12-17'},'צאלה':{wfhRule:2},'חגי':{wfhRule:'X',earlyOffice:true},'אייל':{wfhRule:2}};
 function applyWfhPresets(){
   if(state.mode!=='admin'||!db) return;
   let ch=false;
@@ -1498,9 +1498,11 @@ function buildWfhReport(){
 // קבועים: שני-חמישי 05-14, שלישי 05-13. רועי ברביעי 08-17. ראשון — לא נוגעים.
 const EARLY_FIXED=['אבבה','סתיו','רועי'];
 const EARLY_FIXED_EXCEPT={'רועי|3':'08-17'};
+// קבועים ביום מסוים בלבד: אייל — כל שלישי 05 (זה גם יום הבית שלו). לא נכנסים לסבב.
+const EARLY_FIXED_DAYS={'אייל':[2]};
 // סבב: שאר המסווגים (חוץ מאלה) — משמרת בוקר אחת בשבוע בין שני לחמישי
-const EARLY_ROTATION_EXCLUDE=['אבבה','סתיו','רועי','מזל'];
-const EARLY_PREF={'ניר':1,'אייל':2}; // יום מועדף (לא יותר משמרות): ניר שני, אייל שלישי
+const EARLY_ROTATION_EXCLUDE=['אבבה','סתיו','רועי','מזל','אייל'];
+const EARLY_PREF={'ניר':1}; // יום מועדף (לא יותר משמרות): ניר שני
 const EARLY_DAILY_CAP=4; // אישור ל-4 מסווגים בשעות הבוקר בכל יום
 const EARLY_CAP_BY_WD={1:3}; // שני: 3 מסווגים בבוקר (רועי + שניים)
 const earlyCap=wd=>EARLY_CAP_BY_WD[wd]??EARLY_DAILY_CAP;
@@ -1529,6 +1531,12 @@ window.planEarlyShifts=async function(){
       const cur=get(n,d); if(isProt(cur)) return;
       const ex=EARLY_FIXED_EXCEPT[n+'|'+wd];
       sched[n+'|'+d]=ex?(ex==='08-17'?K817:ex):earlyKey(d);
+    });
+    Object.entries(EARLY_FIXED_DAYS).forEach(([n,wds])=>{
+      if(!employees.some(e=>e.name===n)) return;
+      const k=n+'|'+d,cur=get(n,d); if(isProt(cur)) return;
+      if(wds.includes(wd)) sched[k]=earlyKey(d);
+      else if(isE(cur)) sched[k]=(state.earlyOrig||{})[k]||K817; // בוקר מהסבב הישן ביום אחר — חוזר
     });
   });
   // 2) סבב: מכסה של EARLY_DAILY_CAP עובדים בבוקר בכל יום (כולל הקבועים).
@@ -1575,7 +1583,7 @@ window.planEarlyShifts=async function(){
       return order.every(t=>{const d=t.av.filter(x=>sl[x]>0).sort((x,y)=>sl[y]-sl[x])[0];if(!d)return false;sl[d]--;return true;});
     };
     for(const t of todo){ if(chosen.length>=free) break; if(fits([...chosen,t])) chosen.push(t); }
-    // שלב 2 — באיזה יום: קודם מי שיש לו יום מועדף (ניר שני, אייל שלישי), אם הוא פנוי
+    // שלב 2 — באיזה יום: קודם מי שיש לו יום מועדף (ניר שני), אם הוא פנוי
     const placed=new Set();
     chosen.filter(t=>EARLY_PREF[t.e.name]).forEach(t=>{
       const d=t.av.find(x=>ilWD(state.year,state.month,x)===EARLY_PREF[t.e.name]&&slots[x]>0);
