@@ -991,7 +991,7 @@ function wfhFixedDay(e,d){
 }
 function wfhIsFlex(e){return e.wfhRule!=='X'&&!['2','4','A'].includes(String(e.wfhRule));}
 // עדכונים קבועים שהוזנו פעם אחת (לא דורסים שינוי מאוחר יותר במסך ניהול עובדים)
-const WFH_PRESETS={'איילה':{wfhRule:2},'דלית':{wfhRule:'A',wfhAlt:'2026-12-17'}};
+const WFH_PRESETS={'איילה':{wfhRule:2},'דלית':{wfhRule:'A',wfhAlt:'2026-12-17'},'צאלה':{wfhRule:2},'חגי':{wfhRule:'X',earlyOffice:true}};
 function applyWfhPresets(){
   if(state.mode!=='admin'||!db) return;
   let ch=false;
@@ -1008,7 +1008,9 @@ function wfhActive(y,m){return new Date(y,m,1)>=new Date(WFH_START.getFullYear()
 function isWfhDay(d,wd){return (wd===2||wd===4)&&new Date(state.year,state.month,d)>=WFH_START;}
 // משמרת שמתחילה ב-05 → תמיד עבודה מהבית
 function isEarlyShift(k){if(!isWorkingShift(k))return false;const si=SHIFTS.find(s=>s.key===k);return !!si&&/^0?5(\D|$)/.test(String(si.label||'').trim());}
-function isEarlyHome(emp,d){return new Date(state.year,state.month,d)>=WFH_START&&isEarlyShift(getShift(emp,d));}
+// עובד שמגיע למשרד גם במשמרת 05 (employees[i].earlyOffice)
+function empEarlyOffice(name){const e=employees.find(x=>x.name===name);return !!(e&&e.earlyOffice);}
+function isEarlyHome(emp,d){return new Date(state.year,state.month,d)>=WFH_START&&isEarlyShift(getShift(emp,d))&&!empEarlyOffice(emp);}
 function isHome(emp,d){
   if(!isWorkingShift(getShift(emp,d))) return false;
   if(isEarlyHome(emp,d)) return true;
@@ -1128,7 +1130,7 @@ window.autoAssignWfh=async function(){
   const prevHome=(name,dayInPrev)=>{
     const k=(prev.schedule||{})[name+'|'+dayInPrev]||'';
     if(!isWorkingShift(k)) return false;
-    if(isEarlyShift(k)) return true;
+    if(isEarlyShift(k)&&!empEarlyOffice(name)) return true;
     const v=(prev.wfh||{})[name+'|'+dayInPrev];
     return v==='H'||v==='MH';
   };
@@ -1336,12 +1338,12 @@ window.goToDay=function(d){
   const wi=getWeeks().findIndex(w=>w.some(x=>x.d===d));
   state.weekView=true;state.weekOffset=Math.max(0,wi);render();
 };
-const WFH_RULES=[['','🔄 גמיש'],['2','🏠 רק שלישי'],['4','🏠 רק חמישי'],['A','🔁 לסירוגין ה׳/ג׳'],['X','🏢 תמיד משרד']];
+const WFH_RULES=[['','🔄 גמיש'],['2','🏠 רק שלישי'],['4','🏠 רק חמישי'],['A','🔁 לסירוגין ה׳/ג׳'],['X','🏢 תמיד משרד'],['XO','🏢 תמיד משרד (גם ב-05)']];
 function wfhRuleSelect(id,val,extra){
   const v=val===undefined||val===null?'':String(val);
   return `<select id="${id}" ${extra||''} title="יום בית" style="padding:6px;border:1px solid #d0d7e8;border-radius:6px;font-family:inherit;font-size:12px">${WFH_RULES.map(([k,l])=>`<option value="${k}" ${v===k?'selected':''}>${l}</option>`).join('')}</select>`;
 }
-function wfhParseRule(v){return v==='2'?2:v==='4'?4:v==='X'?'X':v==='A'?'A':'';}
+function wfhParseRule(v){return v==='2'?2:v==='4'?4:v==='X'||v==='XO'?'X':v==='A'?'A':'';}
 window._pickLoc=function(v){if(state.popup){state.popup.loc=v;render();}};
 // ===== פאנל נתוני עבודה מהבית (במקום טבלת ימים לפי שבוע) =====
 function buildWfhPanel(emps,isAdmin){
@@ -1364,7 +1366,7 @@ function buildWfhPanel(emps,isAdmin){
   const maxYtd=Math.max(1,...Object.values(ytd));
   const {noHome}=wfhMonthIssues();
   const kpi=(val,lbl,cls)=>`<div class="wfhp-kpi ${cls||''}"><div class="v">${val}</div><div class="l">${lbl}</div></div>`;
-  const ruleLbl=r=>r==='X'?'🏢 תמיד משרד':String(r)==='2'?'רק ג׳':String(r)==='4'?'רק ה׳':r==='A'?'לסירוגין ה׳/ג׳':'גמיש';
+  const ruleLbl=r=>r==='XO'?'🏢 תמיד משרד (גם 05)':r==='X'?'🏢 תמיד משרד':String(r)==='2'?'רק ג׳':String(r)==='4'?'רק ה׳':r==='A'?'לסירוגין ה׳/ג׳':'גמיש';
   const stats=wfhMonthStats();
   const rows=emps.map(e=>{
     const ex=e.wfhRule==='X';
@@ -1387,7 +1389,7 @@ function buildWfhPanel(emps,isAdmin){
     const y=ytd[e.name];
     const isLowest=!ex&&flexEmps.includes(e)&&flexVals.length&&y===Math.min(...flexVals)&&gap>0;
     return `<tr>
-      <td class="nm">${e.name}<span class="rule">${ruleLbl(e.wfhRule)}</span></td>
+      <td class="nm">${e.name}<span class="rule">${ruleLbl(e.earlyOffice?'XO':e.wfhRule)}</span></td>
       ${cells}
       <td class="num">${ex?'—':st.t}</td><td class="num">${ex?'—':st.h}</td>
       <td class="fair">${ex?'—':`<div class="fw"><div class="bar"><div style="width:${Math.round(y/maxYtd*100)}%"></div></div><b>${y}</b>${isLowest?'<span class="next" title="קיבל הכי מעט ימי חמישי — יקבל עדיפות">הבא בתור</span>':''}</div>`}</td>
@@ -2246,7 +2248,7 @@ function buildPopup(){
       ${SHIFTS.map(s=>`<div class="shift-opt ${s.cls} ${cur===s.key?"selected":""}" style="${s.bg?`background:${s.bg};color:${s.txt};`:''}" onclick="window._pickShift('${s.key}')">${s.label||"ריק / ללא"}</div>`).join("")}
       <div class="shift-opt" style="border-style:dashed;color:#888;font-weight:800;font-size:16px;display:flex;align-items:center;justify-content:center" onclick="window.quickAddShift()">➕ הוסף</div>
     </div>
-    ${isEarlyShift(cur)?`<div class="wfh-toggle">📍 מיקום: <b style="color:#1f4e79">🏠 בית</b> <span class="wfh-hint">משמרת שמתחילה ב-05 — תמיד מהבית ונספרת כיום הבית של השבוע</span></div>`:isWorkingShift(cur)&&isWfhDay(d,wd)?(()=>{const ov=state.wfh&&state.wfh[emp+"|"+d]||'';const loc=state.popup.loc||(ov==='H'||ov==='MH'?'H':'O');return `<div class="wfh-toggle">📍 מיקום:
+    ${isEarlyShift(cur)&&!empEarlyOffice(emp)?`<div class="wfh-toggle">📍 מיקום: <b style="color:#1f4e79">🏠 בית</b> <span class="wfh-hint">משמרת שמתחילה ב-05 — תמיד מהבית ונספרת כיום הבית של השבוע</span></div>`:isWorkingShift(cur)&&isWfhDay(d,wd)?(()=>{const ov=state.wfh&&state.wfh[emp+"|"+d]||'';const loc=state.popup.loc||(ov==='H'||ov==='MH'?'H':'O');return `<div class="wfh-toggle">📍 מיקום:
       <button class="${loc==='O'?'on':''}" onclick="window._pickLoc('O')">🏢 משרד</button>
       <button class="${loc==='H'?'on':''}" onclick="window._pickLoc('H')">🏠 בית</button>
       <span class="wfh-hint">${ov==='H'?'שובץ אוטומטית':ov?'🔒 נעול ידנית — החלוקה האוטומטית לא תשנה':'בחירה ידנית תינעל'}</span></div>`;})():''}
@@ -2275,7 +2277,7 @@ window.addEmp=function(){
   const bd=document.getElementById('new-emp-bday').value.trim();
   if(!n||!r){alert('הכנס שם ותפקיד');return;}
   const wf=(document.getElementById('new-emp-wfh')||{}).value||'';
-  employees.push({name:n,role:r,phone:p,empId:id,birthday:bd,wfhRule:wfhParseRule(wf)});
+  employees.push({name:n,role:r,phone:p,empId:id,birthday:bd,wfhRule:wfhParseRule(wf),earlyOffice:wf==='XO'});
   document.getElementById('new-emp-name').value='';
   document.getElementById('new-emp-phone').value='';
   document.getElementById('new-emp-id').value='';
@@ -2295,7 +2297,7 @@ window.saveEmps=function(){
     if(ii)employees[i].empId=ii.value.trim();
     if(bi)employees[i].birthday=bi.value.trim();
     const wi=document.getElementById('emp-wfh-'+i);
-    if(wi)employees[i].wfhRule=wfhParseRule(wi.value);
+    if(wi){employees[i].wfhRule=wfhParseRule(wi.value);employees[i].earlyOffice=wi.value==='XO';}
   });
   saveEmployeesToCloud();
   state.showEmpMgr=false;
@@ -2309,7 +2311,7 @@ function buildEmpMgr(){
     <div class="emp-mgr-box">
       <h2>👥 ניהול עובדים</h2>
       <div style="margin-bottom:8px;font-size:12px;color:#888">ערוך שמות ותפקידים, הוסף או הסר עובדים</div>
-      <div class="wfh-bal"><b>🏠 יום בית</b> — ברירת מחדל "גמיש": החלוקה האוטומטית בוחרת שלישי או חמישי. אפשר לסמן אילוץ קבוע (רק שלישי / רק חמישי / לסירוגין — חמישי בשבוע אחד ושלישי בשבוע שאחריו), או "תמיד משרד" לעובד שמעדיף לא לעבוד מהבית. משמרת שמתחילה ב-05 היא תמיד מהבית ונספרת כיום הבית של אותו שבוע. <span style="color:#888">בתוקף מ-1.1.2027</span></div>
+      <div class="wfh-bal"><b>🏠 יום בית</b> — ברירת מחדל "גמיש": החלוקה האוטומטית בוחרת שלישי או חמישי. אפשר לסמן אילוץ קבוע (רק שלישי / רק חמישי / לסירוגין — חמישי בשבוע אחד ושלישי בשבוע שאחריו), או "תמיד משרד" לעובד שמעדיף לא לעבוד מהבית ("גם ב-05" — מגיע למשרד גם במשמרת 05). משמרת שמתחילה ב-05 היא תמיד מהבית ונספרת כיום הבית של אותו שבוע. <span style="color:#888">בתוקף מ-1.1.2027</span></div>
       ${employees.map((emp,i)=>{
         return `<div class="emp-mgr-row">
           <input id="emp-name-${i}" value="${emp.name}" placeholder="שם">
@@ -2317,7 +2319,7 @@ function buildEmpMgr(){
           <input id="emp-phone-${i}" value="${emp.phone||''}" placeholder="טלפון (05x...)">
           <input id="emp-id-${i}" value="${emp.empId||''}" placeholder="מספר עובד" maxlength="5" style="text-align:center">
           <input id="emp-bday-${i}" value="${emp.birthday||''}" placeholder="יום הולדת (DD/MM)" maxlength="5" style="text-align:center" title="פורמט: DD/MM למשל 14/03">
-          ${wfhRuleSelect('emp-wfh-'+i,emp.wfhRule)}
+          ${wfhRuleSelect('emp-wfh-'+i,emp.earlyOffice?'XO':emp.wfhRule)}
           <button class="emp-mgr-del" onclick="delEmp(${i})">✕</button>
         </div>`;
       }).join('')}
