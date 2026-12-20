@@ -1002,7 +1002,7 @@ function wfhHomeHistory(){
   return h;
 }
 // עדכונים קבועים שהוזנו פעם אחת (לא דורסים שינוי מאוחר יותר במסך ניהול עובדים)
-const WFH_PRESETS={'איילה':{wfhRule:2},'דלית':{wfhRule:'A',wfhAlt:'2026-12-17'},'צאלה':{wfhRule:2},'חגי':{wfhRule:'X',earlyOffice:true},'אייל':{wfhRule:2},'ליאור':{wfhRule:'S2'}};
+const WFH_PRESETS={'איילה':{wfhRule:2},'דלית':{wfhRule:'A',wfhAlt:'2026-12-17'},'צאלה':{wfhRule:2},'חגי':{wfhRule:'X',earlyOffice:true},'אייל':{wfhRule:2},'ליאור':{wfhRule:'S2'},'אילנה':{wfhRule:2}};
 function applyWfhPresets(){
   if(state.mode!=='admin'||!db) return;
   let ch=false;
