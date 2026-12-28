@@ -929,7 +929,7 @@ function buildWeekView(isAdmin){
                     const bgCell=isSab?'background:#fde8e8':isFri?'background:#fffbea':'';
                     if(si.key){
                       return `<td style="padding:4px;text-align:center;border:1px solid #ebebeb;${bgCell}">
-                        <div class="cell-inner ${si.cls}" style="height:32px;border-radius:3px;font-size:11px;font-weight:700;${si.bg?`background:${si.bg};color:${si.txt};`:''}" ${isAdmin?`onclick="openPopup('${emp.name.replace(/'/g,"\\'")}',${d})"`:''} title="${cn?cn:si.label}${wfhShow()&&isHome(emp.name,d)?' · 🏠 מהבית':''}">
+                        <div class="cell-inner ${si.cls}" style="height:32px;border-radius:3px;font-size:11px;font-weight:700;${si.bg?`background:${si.bg};color:${si.txt};`:''}" ${isAdmin?`onclick="openPopup('${emp.name.replace(/'/g,"\\'")}',${d})"`:''} title="${cn?cn:si.label}${wfhMarkShow()&&isHome(emp.name,d)?' · 🏠 מהבית':''}">
                           ${wfhDot(emp.name,d)}${si.label}
                           ${cn?`<span style="display:block;font-size:8px;opacity:0.8">📝</span>`:''}
                         </div>
@@ -1013,6 +1013,8 @@ const WFH_START=new Date(2027,0,1);
 // false = עבודה מהבית מוצגת רק למנהל (עוד לא פורסם לעובדים). להפוך ל-true כשמפרסמים.
 const WFH_PUBLIC=false;
 function wfhShow(){return WFH_PUBLIC||state.mode==='admin';}
+// סימון 🏠 על התאים — גלוי לכל הצוות (המונים, הפאנל והדוח נשארים למנהל בלבד)
+function wfhMarkShow(){return true;}
 const WD_SHORT=['א׳','ב׳','ג׳','ד׳','ה׳','ו׳','ש׳'];
 function isWorkingShift(k){return !!k&&!['OFF','MIL','SICK','SAB'].includes(k);}
 function wfhActive(y,m){return new Date(y,m,1)>=new Date(WFH_START.getFullYear(),WFH_START.getMonth(),1);}
@@ -1042,7 +1044,7 @@ function presenceBadge(d,wd){
   const ok=wfhOk(p);
   return `<span class="wfh-pres ${ok?'ok':'bad'}" title="במשרד ${p.office} | מהבית ${p.home}${ok?'':' — פחות מחצי במשרד!'}">🏢${p.office}/${p.total}</span>`;
 }
-function wfhDot(emp,d){return wfhShow()&&isHome(emp,d)?`<span class="wfh-dot" title="${isEarlyHome(emp,d)?'משמרת 05 — מהבית':'עבודה מהבית'}">🏠</span>`:'';}
+function wfhDot(emp,d){return wfhMarkShow()&&isHome(emp,d)?`<span class="wfh-dot" title="${isEarlyHome(emp,d)?'משמרת 05 — מהבית':'עבודה מהבית'}">🏠</span>`:'';}
 function wfhWeeks(){
   const n=daysInMonth(state.year,state.month);
   return getWeeks().map((w,wi)=>{
@@ -2110,7 +2112,7 @@ function buildApp(){
   ${SHIFTS.filter(s=>s.key).map(s=>`<div class="leg"><div class="leg-dot ${s.cls}"></div>${s.label}</div>`).join("")}
   <div class="leg"><div class="leg-dot" style="background:#FFF3CC;border-radius:2px"></div>שישי</div>
   <div class="leg"><div class="leg-dot" style="background:#fde8e8;border-radius:2px"></div>שבת</div>
-  ${wfhShow()?'<div class="leg">🏠 מהבית</div>':''}
+  ${wfhMarkShow()?'<div class="leg">🏠 מהבית</div>':''}
   <span class="sync-tag">🔄 מסונכרן בזמן אמת</span>
   ${!isAdmin?'<span class="view-tag">👁 תצוגה בלבד</span>':""}
 </div>
@@ -2212,7 +2214,7 @@ function buildTable(days,isAdmin){
         const isToday2=new Date().getDate()===d&&new Date().getMonth()===state.month&&new Date().getFullYear()===state.year;const bgCell=isToday2?"background:#FFFACD;border-left:2px solid var(--dhl-red);border-right:2px solid var(--dhl-red)":isSat?"background:#FFBBBB":isFri?"background:#FFE0A0":`background:${wkColor}`;
         if(k){
           const cn=getCellNote(emp.name,d);
-          return `<td style="${bgCell}"><div class="cell-inner ${si.cls}" style="${si.bg?`background:${si.bg};color:${si.txt};`:''}" ${isAdmin?`onclick="openPopup('${emp.name.replace(/'/g,"\\'")}',${d})"`:""} title="${cn?cn:si.label}${wfhShow()&&isHome(emp.name,d)?' · 🏠 מהבית':''}">${wfhDot(emp.name,d)}${si.label}${cn?`<span style="display:block;font-size:8px;opacity:0.8;overflow:hidden;max-width:34px;white-space:nowrap;text-overflow:ellipsis">${cn}</span>`:""}</div></td>`;
+          return `<td style="${bgCell}"><div class="cell-inner ${si.cls}" style="${si.bg?`background:${si.bg};color:${si.txt};`:''}" ${isAdmin?`onclick="openPopup('${emp.name.replace(/'/g,"\\'")}',${d})"`:""} title="${cn?cn:si.label}${wfhMarkShow()&&isHome(emp.name,d)?' · 🏠 מהבית':''}">${wfhDot(emp.name,d)}${si.label}${cn?`<span style="display:block;font-size:8px;opacity:0.8;overflow:hidden;max-width:34px;white-space:nowrap;text-overflow:ellipsis">${cn}</span>`:""}</div></td>`;
         }
         const cnEmpty=getCellNote(emp.name,d);
         if(cnEmpty){
@@ -2849,7 +2851,7 @@ function buildEmpView(){
             <div style="font-size:13px;font-weight:800;color:${isToday?'var(--dhl-red)':'var(--dhl-dark)'}">${DAYS_FULL[wd]}</div>
             <div style="font-size:11px;color:#888">${d} ${MONTHS_HE[state.month]}${isToday?' ← היום':''}</div>
           </div>
-          <div style="flex:1;padding:0 12px">${wfhShow()&&isHome(state.personalEmp,d)?`<div style="font-size:11px;color:#1f4e79;font-weight:700">🏠 עבודה מהבית</div>`:''}${cn?`<div style="font-size:11px;color:#888">📝 ${cn}</div>`:''}</div>
+          <div style="flex:1;padding:0 12px">${wfhMarkShow()&&isHome(state.personalEmp,d)?`<div style="font-size:11px;color:#1f4e79;font-weight:700">🏠 עבודה מהבית</div>`:''}${cn?`<div style="font-size:11px;color:#888">📝 ${cn}</div>`:''}</div>
           <div>${si.key?`<div class="cell-inner ${si.cls}" style="height:32px;border-radius:3px;padding:0 12px;font-size:13px;font-weight:800;display:inline-flex;align-items:center;${si.bg?`background:${si.bg};color:${si.txt};`:''}">${si.label}</div>`:`<div style="color:#ccc;font-size:13px">—</div>`}</div>
         </div>`;
       }).join('')}
@@ -2871,7 +2873,7 @@ function buildEmpView(){
             <div style="font-size:13px;font-weight:800;color:${isToday?'var(--dhl-red)':'var(--dhl-dark)'}">${DAYS_FULL[wd]} ${d}</div>
             ${isToday?`<div style="font-size:10px;color:var(--dhl-red);font-weight:700">← היום</div>`:''}
           </div>
-          <div style="flex:1;padding:0 12px">${wfhShow()&&isHome(state.personalEmp,d)?`<div style="font-size:11px;color:#1f4e79;font-weight:700">🏠 עבודה מהבית</div>`:''}${cn?`<div style="font-size:11px;color:#888">📝 ${cn}</div>`:''}</div>
+          <div style="flex:1;padding:0 12px">${wfhMarkShow()&&isHome(state.personalEmp,d)?`<div style="font-size:11px;color:#1f4e79;font-weight:700">🏠 עבודה מהבית</div>`:''}${cn?`<div style="font-size:11px;color:#888">📝 ${cn}</div>`:''}</div>
           <div>${si.key?`<div class="cell-inner ${si.cls}" style="height:28px;border-radius:3px;padding:0 10px;font-size:12px;font-weight:800;display:inline-flex;align-items:center;${si.bg?`background:${si.bg};color:${si.txt};`:''}">${si.label}</div>`:''}</div>
         </div>`;
       }).join('')}
