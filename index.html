@@ -601,7 +601,7 @@ function initFirebase(cfg){
           }
           state.mode=user.uid===state.adminUid?"admin":"view";
           if(state.mode==="admin"&&state.adminUid==="password-admin") state.mode="admin";
-          applyWfhPresets();render();
+          applyWfhPresets();applyMonthPatches();render();
         });
       } else {
         state.mode="view";
@@ -701,6 +701,8 @@ function listenToData(){
     state.wfh=data.wfh||{};
     state.earlyOrig=data.earlyOrig||{};
     state.sabSkip=data.sabSkip||{};
+    state.monthHasData=!!(data.schedule&&Object.keys(data.schedule).length);
+    applyMonthPatches();
     render();
   });
   onValue(ref(db,'wfhStats'),(snap)=>{state.wfhStats=snap.val()||{};});
@@ -1003,6 +1005,30 @@ function wfhHomeHistory(){
 }
 // עדכונים קבועים שהוזנו פעם אחת (לא דורסים שינוי מאוחר יותר במסך ניהול עובדים)
 const WFH_PRESETS={'איילה':{wfhRule:2},'דלית':{wfhRule:'A',wfhAlt:'2026-12-17'},'צאלה':{wfhRule:2},'חגי':{wfhRule:'X',earlyOffice:true},'אייל':{wfhRule:2},'ליאור':{wfhRule:'S2'},'אילנה':{wfhRule:2}};
+// עדכון חד-פעמי לחודש מסוים (רץ פעם אחת אצל המנהל, אחרי שהחודש נבנה)
+// אהובה — ינואר 2027: 05-14 בשני עד חמישי (גם בשלישי). חופש/מילואים/מחלה/סבב לא נדרסים
+const MONTH_PATCHES=[{id:'ahuva_2027_0',emp:'אהובה',y:2027,m:0,wds:[1,2,3,4],label:'05-14'}];
+function applyMonthPatches(){
+  if(state.mode!=='admin'||!db||!state.monthHasData) return;
+  MONTH_PATCHES.forEach(p=>{
+    if(state.year!==p.y||state.month!==p.m) return;
+    const e=employees.find(x=>x.name===p.emp);
+    if(!e||(e.patches||{})[p.id]) return;
+    const had=!!shiftKeyByLabel(p.label,false);
+    const k=shiftKeyByLabel(p.label,true);
+    if(!had) saveShiftsToCloud();
+    let n=0;
+    getDays().forEach(({d,wd})=>{
+      if(!p.wds.includes(wd)) return;
+      const cur=getShift(p.emp,d);
+      if(PROTECTED_SHIFTS.includes(cur)) return;
+      if(cur!==k){setShift(p.emp,d,k);n++;}
+    });
+    e.patches={...(e.patches||{}),[p.id]:true};
+    saveEmployeesToCloud();
+    if(n){saveToCloud();showToast(`✓ ${p.emp}: ${p.label} ב-${n} ימים`);}
+  });
+}
 function applyWfhPresets(){
   if(state.mode!=='admin'||!db) return;
   let ch=false;
@@ -3121,7 +3147,7 @@ window.doPasswordLogin=function(){
   if(pwd.value===ADMIN_PASSWORD){
     state.mode='admin';
     state.adminUid='password-admin';
-    setTimeout(applyWfhPresets,0);
+    setTimeout(()=>{applyWfhPresets();applyMonthPatches();},0);
     state.empView=false;
     state.personalEmp='';
     showToast('✓ נכנסת כמנהל');
