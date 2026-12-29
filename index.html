@@ -923,7 +923,7 @@ function buildWeekView(isAdmin){
               </tr>
               ${roleEmps.map(emp=>{
                 return `<tr style="border-bottom:1px solid #f0f0f0">
-                  <td style="padding:6px 10px;font-weight:700;font-size:12px;border:1px solid #ebebeb;position:sticky;right:0;background:#fff;z-index:4;white-space:nowrap">${emp.name}</td>
+                  <td style="padding:6px 10px;font-weight:700;font-size:12px;border:1px solid #ebebeb;position:sticky;right:0;background:#fff;z-index:4;white-space:nowrap">${emp.name}${shortBadge(emp.name)}</td>
                   ${week.map(({d,wd})=>{
                     const sh=getShift(emp.name,d);
                     const si=shiftInfo(sh);
@@ -933,7 +933,7 @@ function buildWeekView(isAdmin){
                     const bgCell=isSab?'background:#fde8e8':isFri?'background:#fffbea':'';
                     if(si.key){
                       return `<td style="padding:4px;text-align:center;border:1px solid #ebebeb;${bgCell}">
-                        <div class="cell-inner ${si.cls}" style="height:32px;border-radius:3px;font-size:11px;font-weight:700;${si.bg?`background:${si.bg};color:${si.txt};`:''}" ${isAdmin?`onclick="openPopup('${emp.name.replace(/'/g,"\\'")}',${d})"`:''} title="${cn?cn:si.label}${wfhMarkShow()&&isHome(emp.name,d)?' · 🏠 מהבית':''}">
+                        <div class="cell-inner ${si.cls}" style="height:32px;border-radius:3px;font-size:11px;font-weight:700;${si.bg?`background:${si.bg};color:${si.txt};`:''}" ${isAdmin?`onclick="openPopup('${emp.name.replace(/'/g,"\\'")}',${d})"`:''} title="${cn?cn:si.label}${wfhMarkShow()&&isHome(emp.name,d)?' · 🏠 מהבית':''}${isShortDay(emp.name,d)?' · ✂️ יום מקוצר':''}">
                           ${wfhDot(emp.name,d)}${si.label}
                           ${cn?`<span style="display:block;font-size:8px;opacity:0.8">📝</span>`:''}
                         </div>
@@ -1751,6 +1751,13 @@ function buildEarlyPreview(){
 // ===== יום מקוצר (8 שעות): יום אחד בשבוע, שלישי או חמישי, קבוע לכל החודש =====
 // רוב הפעמים בבית בשלישי → חמישי מקוצר · רוב בחמישי → שלישי · בבית בשניהם → שלישי · תיקו/אין → הגרלה מאוזנת
 // מקוצר = מורידים שעה מסוף המשמרת (08-17 → 08-16, 05-14 → 05-13). רץ אחרי חלוקת ימי הבית.
+// סימון היום המקוצר ליד שם העובד (גלוי לכולם)
+function shortBadge(name){
+  const v=(state.shortDays||{})[name];if(!v) return '';
+  const dn=v===2?'שלישי':'חמישי';
+  return `<span title="יום מקוצר (8 שעות): כל ${dn} בחודש" style="display:inline-block;margin-right:5px;padding:0 5px;border-radius:8px;background:#e0f2f1;color:#00695c;border:1px solid #a5d6c8;font-size:10px;font-weight:800;line-height:15px;white-space:nowrap">✂️ ${v===2?'ג׳':'ה׳'}</span>`;
+}
+function isShortDay(name,d){return !!(state.shortOrig||{})[name+'|'+d];}
 function shortLabelOf(lbl){
   const m=/^(\d{1,2})-(\d{1,2})$/.exec(String(lbl||'').trim());
   if(!m) return null;
@@ -2248,7 +2255,7 @@ function buildApp(){
   ${SHIFTS.filter(s=>s.key).map(s=>`<div class="leg"><div class="leg-dot ${s.cls}"></div>${s.label}</div>`).join("")}
   <div class="leg"><div class="leg-dot" style="background:#FFF3CC;border-radius:2px"></div>שישי</div>
   <div class="leg"><div class="leg-dot" style="background:#fde8e8;border-radius:2px"></div>שבת</div>
-  ${wfhMarkShow()?'<div class="leg">🏠 מהבית</div>':''}
+  ${wfhMarkShow()?'<div class="leg">🏠 מהבית</div>':''}${Object.keys(state.shortDays||{}).length?'<div class="leg">✂️ ג׳/ה׳ = היום המקוצר (8 שעות)</div>':''}
   <span class="sync-tag">🔄 מסונכרן בזמן אמת</span>
   ${!isAdmin?'<span class="view-tag">👁 תצוגה בלבד</span>':""}
 </div>
@@ -2351,7 +2358,7 @@ function buildTable(days,isAdmin){
         const isToday2=new Date().getDate()===d&&new Date().getMonth()===state.month&&new Date().getFullYear()===state.year;const bgCell=isToday2?"background:#FFFACD;border-left:2px solid var(--dhl-red);border-right:2px solid var(--dhl-red)":isSat?"background:#FFBBBB":isFri?"background:#FFE0A0":`background:${wkColor}`;
         if(k){
           const cn=getCellNote(emp.name,d);
-          return `<td style="${bgCell}"><div class="cell-inner ${si.cls}" style="${si.bg?`background:${si.bg};color:${si.txt};`:''}" ${isAdmin?`onclick="openPopup('${emp.name.replace(/'/g,"\\'")}',${d})"`:""} title="${cn?cn:si.label}${wfhMarkShow()&&isHome(emp.name,d)?' · 🏠 מהבית':''}">${wfhDot(emp.name,d)}${si.label}${cn?`<span style="display:block;font-size:8px;opacity:0.8;overflow:hidden;max-width:34px;white-space:nowrap;text-overflow:ellipsis">${cn}</span>`:""}</div></td>`;
+          return `<td style="${bgCell}"><div class="cell-inner ${si.cls}" style="${si.bg?`background:${si.bg};color:${si.txt};`:''}" ${isAdmin?`onclick="openPopup('${emp.name.replace(/'/g,"\\'")}',${d})"`:""} title="${cn?cn:si.label}${wfhMarkShow()&&isHome(emp.name,d)?' · 🏠 מהבית':''}${isShortDay(emp.name,d)?' · ✂️ יום מקוצר':''}">${wfhDot(emp.name,d)}${si.label}${cn?`<span style="display:block;font-size:8px;opacity:0.8;overflow:hidden;max-width:34px;white-space:nowrap;text-overflow:ellipsis">${cn}</span>`:""}</div></td>`;
         }
         const cnEmpty=getCellNote(emp.name,d);
         if(cnEmpty){
@@ -2363,7 +2370,7 @@ function buildTable(days,isAdmin){
         return `<td style="${bgCell}">${isAdmin?`<div class="cell-empty-btn" onclick="openPopup('${emp.name.replace(/'/g,"\\'")}',${d})">+</div>`:'<div style="color:#dde;text-align:center;font-size:12px">—</div>'}</td>`;
       }).join("");
       const empDisplayName=state.filterEmp===emp.name?`<span style="background:var(--dhl-red);color:#fff;border-radius:3px;padding:1px 5px">${emp.name}</span>`:emp.name;
-      h+=`<tr style="${bg}"><td class="emp-col" onclick="filterByEmp(this.dataset.name)" data-name="${emp.name}" style="cursor:pointer;user-select:none" title="לחץ לסנן">${empDisplayName}</td>${cells}<td style="font-weight:700;color:#D40511;font-size:12px">${tot}</td></tr>`;
+      h+=`<tr style="${bg}"><td class="emp-col" onclick="filterByEmp(this.dataset.name)" data-name="${emp.name}" style="cursor:pointer;user-select:none" title="לחץ לסנן">${empDisplayName}${shortBadge(emp.name)}</td>${cells}<td style="font-weight:700;color:#D40511;font-size:12px">${tot}</td></tr>`;
     });
   });
   return h+`</tbody></table>`;}
@@ -2988,7 +2995,7 @@ function buildEmpView(){
             <div style="font-size:13px;font-weight:800;color:${isToday?'var(--dhl-red)':'var(--dhl-dark)'}">${DAYS_FULL[wd]}</div>
             <div style="font-size:11px;color:#888">${d} ${MONTHS_HE[state.month]}${isToday?' ← היום':''}</div>
           </div>
-          <div style="flex:1;padding:0 12px">${wfhMarkShow()&&isHome(state.personalEmp,d)?`<div style="font-size:11px;color:#1f4e79;font-weight:700">🏠 עבודה מהבית</div>`:''}${cn?`<div style="font-size:11px;color:#888">📝 ${cn}</div>`:''}</div>
+          <div style="flex:1;padding:0 12px">${wfhMarkShow()&&isHome(state.personalEmp,d)?`<div style="font-size:11px;color:#1f4e79;font-weight:700">🏠 עבודה מהבית</div>`:''}${isShortDay(state.personalEmp,d)?`<div style="font-size:11px;color:#00695c;font-weight:700">✂️ יום מקוצר (8 שעות)</div>`:''}${cn?`<div style="font-size:11px;color:#888">📝 ${cn}</div>`:''}</div>
           <div>${si.key?`<div class="cell-inner ${si.cls}" style="height:32px;border-radius:3px;padding:0 12px;font-size:13px;font-weight:800;display:inline-flex;align-items:center;${si.bg?`background:${si.bg};color:${si.txt};`:''}">${si.label}</div>`:`<div style="color:#ccc;font-size:13px">—</div>`}</div>
         </div>`;
       }).join('')}
@@ -3010,7 +3017,7 @@ function buildEmpView(){
             <div style="font-size:13px;font-weight:800;color:${isToday?'var(--dhl-red)':'var(--dhl-dark)'}">${DAYS_FULL[wd]} ${d}</div>
             ${isToday?`<div style="font-size:10px;color:var(--dhl-red);font-weight:700">← היום</div>`:''}
           </div>
-          <div style="flex:1;padding:0 12px">${wfhMarkShow()&&isHome(state.personalEmp,d)?`<div style="font-size:11px;color:#1f4e79;font-weight:700">🏠 עבודה מהבית</div>`:''}${cn?`<div style="font-size:11px;color:#888">📝 ${cn}</div>`:''}</div>
+          <div style="flex:1;padding:0 12px">${wfhMarkShow()&&isHome(state.personalEmp,d)?`<div style="font-size:11px;color:#1f4e79;font-weight:700">🏠 עבודה מהבית</div>`:''}${isShortDay(state.personalEmp,d)?`<div style="font-size:11px;color:#00695c;font-weight:700">✂️ יום מקוצר (8 שעות)</div>`:''}${cn?`<div style="font-size:11px;color:#888">📝 ${cn}</div>`:''}</div>
           <div>${si.key?`<div class="cell-inner ${si.cls}" style="height:28px;border-radius:3px;padding:0 10px;font-size:12px;font-weight:800;display:inline-flex;align-items:center;${si.bg?`background:${si.bg};color:${si.txt};`:''}">${si.label}</div>`:''}</div>
         </div>`;
       }).join('')}
