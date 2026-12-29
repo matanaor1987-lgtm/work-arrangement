@@ -701,6 +701,8 @@ function listenToData(){
     state.wfh=data.wfh||{};
     state.earlyOrig=data.earlyOrig||{};
     state.sabSkip=data.sabSkip||{};
+    state.shortOrig=data.shortOrig||{};
+    state.shortDays=data.shortDays||{};
     state.monthHasData=!!(data.schedule&&Object.keys(data.schedule).length);
     applyMonthPatches();
     render();
@@ -839,7 +841,7 @@ function recalcVacationLive(){
 function saveToCloud(){
   if(!db)return;
   const key=`seder_${state.year}_${state.month}`;
-  set(ref(db,key),{schedule:state.schedule,notes:state.notes,cellNotes:state.cellNotes||{},wfh:state.wfh||{},earlyOrig:state.earlyOrig||{},sabSkip:state.sabSkip||{}});
+  set(ref(db,key),{schedule:state.schedule,notes:state.notes,cellNotes:state.cellNotes||{},wfh:state.wfh||{},earlyOrig:state.earlyOrig||{},sabSkip:state.sabSkip||{},shortOrig:state.shortOrig||{},shortDays:state.shortDays||{}});
   if(wfhActive(state.year,state.month)){
     const st=wfhMonthStats();
     if(!state.wfhStats)state.wfhStats={};
@@ -1746,6 +1748,90 @@ function buildEarlyPreview(){
     </div>
   </div></div>`;
 }
+// ===== יום מקוצר (8 שעות): יום אחד בשבוע, שלישי או חמישי, קבוע לכל החודש =====
+// רוב הפעמים בבית בשלישי → חמישי מקוצר · רוב בחמישי → שלישי · בבית בשניהם → שלישי · תיקו/אין → הגרלה מאוזנת
+// מקוצר = מורידים שעה מסוף המשמרת (08-17 → 08-16, 05-14 → 05-13). רץ אחרי חלוקת ימי הבית.
+function shortLabelOf(lbl){
+  const m=/^(\d{1,2})-(\d{1,2})$/.exec(String(lbl||'').trim());
+  if(!m) return null;
+  const e=parseInt(m[2],10)-1; if(e<=parseInt(m[1],10)) return null;
+  return `${m[1]}-${String(e).padStart(2,'0')}`;
+}
+window.planShortDays=function(){
+  if(!requirePwd())return;
+  const sched=JSON.parse(JSON.stringify(state.schedule));
+  const lbl=k=>(SHIFTS.find(x=>x.key===k)||{}).label||'';
+  // 1. מחזירים את המקוצרים מההרצה הקודמת (רק אם לא שונו ידנית)
+  const prevOrig=state.shortOrig||{};
+  Object.entries(prevOrig).forEach(([k,o])=>{if(lbl(sched[k])===shortLabelOf(lbl(o)))sched[k]=o;});
+  // 2. לכל עובד — איזה יום
+  const weeks=getWeeks();
+  const pick={},why={},ties=[];
+  employees.forEach(e=>{
+    let both=0,tOnly=0,hOnly=0;
+    weeks.forEach(w=>{
+      const tue=w.find(x=>x.wd===2),thu=w.find(x=>x.wd===4);
+      const th=tue&&isHome(e.name,tue.d),hh=thu&&isHome(e.name,thu.d);
+      if(th&&hh)both++;else if(th)tOnly++;else if(hh)hOnly++;
+    });
+    if(both&&both>Math.max(tOnly,hOnly)){pick[e.name]=2;why[e.name]='בבית בשלישי וגם בחמישי';}
+    else if(tOnly>hOnly){pick[e.name]=4;why[e.name]=`בבית בשלישי (${tOnly+both} מול ${hOnly+both})`;}
+    else if(hOnly>tOnly){pick[e.name]=2;why[e.name]=`בבית בחמישי (${hOnly+both} מול ${tOnly+both})`;}
+    else if(both){pick[e.name]=2;why[e.name]='בבית בשלישי וגם בחמישי';}
+    else ties.push(e.name);
+  });
+  // הגרלה מאוזנת: שומרים על ההגרלה הקודמת אם הייתה, ומשלימים לצד החסר
+  const cnt={2:0,4:0};Object.values(pick).forEach(v=>cnt[v]++);
+  const prevPick=state.shortDays||{};
+  ties.sort((a,b)=>(prevPick[a]?0:1)-(prevPick[b]?0:1)||Math.random()-0.5).forEach(n=>{
+    const v=prevPick[n]&&cnt[prevPick[n]]<=cnt[prevPick[n]===2?4:2]+1?prevPick[n]:(cnt[2]<cnt[4]?2:cnt[4]<cnt[2]?4:(Math.random()<0.5?2:4));
+    pick[n]=v;cnt[v]++;why[n]=hasAnyHome(n)?'תיקו — הוגרל':'אין יום בית בשלישי/חמישי — הוגרל';
+  });
+  function hasAnyHome(n){return weeks.some(w=>w.some(x=>(x.wd===2||x.wd===4)&&isHome(n,x.d)));}
+  // 3. מקצרים
+  const orig={},skipped={};let added=false;
+  employees.forEach(e=>{
+    getDays().filter(({wd})=>wd===pick[e.name]).forEach(({d})=>{
+      const k=e.name+'|'+d,cur=sched[k]||'';
+      if(!isWorkingShift(cur)) return;
+      const sl=shortLabelOf(lbl(cur));
+      if(!sl){(skipped[e.name]=skipped[e.name]||[]).push(d);return;}
+      let nk=shiftKeyByLabel(sl,false);
+      if(!nk){nk=shiftKeyByLabel(sl,true);added=true;}
+      orig[k]=cur;sched[k]=nk;
+    });
+  });
+  const changes=[];
+  Object.keys(sched).forEach(key=>{if((state.schedule[key]||'')!==sched[key]){const [n,d]=key.split('|');changes.push({n,d:+d,from:state.schedule[key]||'',to:sched[key]});}});
+  state.shortProposal={sched,orig,pick,why,skipped,changes,added,cnt};
+  render();
+};
+window.approveShort=function(){
+  const pr=state.shortProposal;if(!pr)return;
+  snapshotForUndo('יום מקוצר');
+  if(pr.added) saveShiftsToCloud();
+  state.schedule=pr.sched;state.shortOrig=pr.orig;state.shortDays=pr.pick;state.shortProposal=null;
+  saveToCloud();
+  showToast('✓ ימים מקוצרים נשמרו');
+  render();
+};
+window.cancelShort=function(){state.shortProposal=null;render();};
+function buildShortPreview(){
+  const pr=state.shortProposal;if(!pr) return '';
+  const lbl=k=>(SHIFTS.find(x=>x.key===k)||{}).label||'ריק';
+  const names=employees.map(e=>e.name).filter(n=>pr.pick[n]);
+  const chN={};pr.changes.forEach(c=>{(chN[c.n]=chN[c.n]||[]).push(c);});
+  return `<div class="wfhv-overlay" onclick="if(event.target===this)cancelShort()"><div class="wfhv-box" style="border-top-color:#00695c">
+    <h3 style="color:#00695c">✂️ יום מקוצר — ${MONTHS[state.month]} ${state.year}</h3>
+    <div class="wfhv-sum">שלישי: <b>${pr.cnt[2]}</b> עובדים · חמישי: <b>${pr.cnt[4]}</b> עובדים · <b>${pr.changes.length}</b> משמרות ישתנו. חופש, מילואים, מחלה וסבב לא נדרסים.</div>
+    <div class="wfhv-list">${names.map(n=>`<div class="wfhv-row"><b>${n}</b><span><b>${pr.pick[n]===2?'שלישי':'חמישי'}</b> · ${pr.why[n]}${chN[n]?` · ${chN[n].map(c=>`${c.d}: ${lbl(c.from)}→${lbl(c.to)}`).join(' · ')}`:''}${pr.skipped[n]?` · <span style="color:#c62828">לא קוצר (משמרת בלי שעות): ${pr.skipped[n].join(', ')}</span>`:''}</span></div>`).join('')}</div>
+    <div class="wfhv-act">
+      <button class="wfhv-cancel" onclick="cancelShort()">ביטול</button>
+      ${getUndo()?`<button class="wfhv-cancel" style="color:#e65100;border-color:#ffcc80" onclick="cancelShort();undoLastPlan()">↩️ החזר למצב שלפני: ${getUndo().label}</button>`:''}
+      ${pr.changes.length?`<button class="wfhv-ok-btn" style="background:#00695c;border-color:#00695c" onclick="approveShort()">✓ אשר ושמור</button>`:''}
+    </div>
+  </div></div>`;
+}
 // ===== שיבוץ ימי סבב: מסווג לא עובד יותר מ-5 משמרות בשבוע =====
 const MAX_WEEK_SHIFTS=5;
 const SAB_FIXED_DAY={'רועי':0,'ניר':0,'סתיו':1,'אבבה':1}; // יום הסבב הקבוע: רועי וניר ראשון, סתיו ואבבה שני
@@ -1835,14 +1921,14 @@ function requirePwd(){
 // ===== ביטול שיבוץ אחרון + שחזור חודש מגיבוי =====
 function undoKey(){return `seder_undo_${state.year}_${state.month}`;}
 function snapshotForUndo(label){
-  try{localStorage.setItem(undoKey(),JSON.stringify({label,at:Date.now(),schedule:state.schedule,earlyOrig:state.earlyOrig||{},wfh:state.wfh||{}}));}catch(e){}
+  try{localStorage.setItem(undoKey(),JSON.stringify({label,at:Date.now(),schedule:state.schedule,earlyOrig:state.earlyOrig||{},wfh:state.wfh||{},shortOrig:state.shortOrig||{},shortDays:state.shortDays||{}}));}catch(e){}
 }
 function getUndo(){try{return JSON.parse(localStorage.getItem(undoKey())||'null');}catch(e){return null;}}
 window.undoLastPlan=function(){
   if(!requirePwd())return;
   const u=getUndo();if(!u)return;
   if(!confirm(`לבטל את "${u.label}" ולהחזיר את ${MONTHS[state.month]} למצב שלפני (${new Date(u.at).toLocaleTimeString('he-IL',{hour:'2-digit',minute:'2-digit'})})?`))return;
-  state.schedule=u.schedule;state.earlyOrig=u.earlyOrig;state.wfh=u.wfh;
+  state.schedule=u.schedule;state.earlyOrig=u.earlyOrig;state.wfh=u.wfh;state.shortOrig=u.shortOrig||{};state.shortDays=u.shortDays||{};
   try{localStorage.removeItem(undoKey());}catch(e){}
   saveToCloud();showToast('↩️ בוטל — החודש חזר למצב הקודם');render();
 };
@@ -2176,7 +2262,7 @@ ${state.weekView?buildWeekView(isAdmin):`<div class="schedule-wrap">${buildTable
 ${buildSummary(days,isAdmin)}
 ${state.popup?buildPopup():""}
 ${state.popup?'<div class="overlay" onclick="closePopup()"></div>':""}
-${isAdmin?buildWfhPreview()+buildWfhReport()+buildEarlyPreview()+buildSabPreview()+buildRestorePreview()+buildStaffDay():""}${state.showEmpMgr&&isAdmin?buildEmpMgr():""}${state.showVacationMgr&&isAdmin?buildVacationMgr():""}${buildDailyDist()}${buildReqOverlay()}${buildPersonalModal()}${buildCopyModal()}
+${isAdmin?buildWfhPreview()+buildWfhReport()+buildEarlyPreview()+buildShortPreview()+buildSabPreview()+buildRestorePreview()+buildStaffDay():""}${state.showEmpMgr&&isAdmin?buildEmpMgr():""}${state.showVacationMgr&&isAdmin?buildVacationMgr():""}${buildDailyDist()}${buildReqOverlay()}${buildPersonalModal()}${buildCopyModal()}
 `;}
 
 function buildNoteBar(days){
@@ -2194,6 +2280,7 @@ function buildNoteBar(days){
     <label style="display:inline-flex;align-items:center;padding:4px 10px;border:1px solid #bbdefb;border-radius:4px;background:#e3f2fd;color:#1565c0;font-size:12px;font-weight:700;cursor:pointer;margin-right:8px" title="מחזיר רק את החודש המוצג מקובץ גיבוי JSON">♻️ שחזר חודש מגיבוי<input type="file" accept=".json" onchange="restoreMonthFromBackup(event)" style="display:none"></label>
     <button onclick="planSabDays()" style="background:#fce4ec;color:#880e4f;border-color:#f1b5cb;margin-right:8px" title="מומלץ להריץ לפני משמרות הבוקר">🔁 שבץ סבבים</button>
     <button onclick="planEarlyShifts()" style="background:#ede7f6;color:#4527a0;border-color:#c5b8e6;margin-right:8px">🌅 שבץ משמרות בוקר</button>
+    <button onclick="planShortDays()" style="background:#e0f2f1;color:#00695c;border-color:#a5d6c8;margin-right:8px" title="להריץ אחרון — אחרי חלוקת ימי הבית">✂️ יום מקוצר</button>
   </div>`;}
 
 function getWeekIndex(d){
