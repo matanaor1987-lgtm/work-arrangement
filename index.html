@@ -1762,7 +1762,7 @@ function shortBadge(name){
   return warn;
 }
 // ✂️ על התא עצמו ביום המקוצר (גלוי לכולם)
-function shortDot(name,d){return isShortDay(name,d)?`<span class="short-dot" title="יום מקוצר (8 שעות)">✂️</span>`:'';}
+function shortDot(name,d){return isShortDay(name,d)?`<span class="short-dot" title="${state.shortOrig[name+'|'+d]==='OFF'?'יום מקוצר — לדווח 8 שעות חופש':'יום מקוצר (8 שעות)'}">✂️</span>`:'';}
 function isShortDay(name,d){return !!(state.shortOrig||{})[name+'|'+d];}
 // שבועות שבהם לעובד אין יום מקוצר (והוא עובד באותו שבוע). שבוע שהיום שלו נופל בחודש אחר — לא נבדק
 function shortGaps(sched,orig,pick){
@@ -1784,9 +1784,11 @@ function shortGaps(sched,orig,pick){
 window.toggleShortDay=function(emp,d){
   const k=emp+'|'+d;const lbl=x=>(SHIFTS.find(s=>s.key===x)||{}).label||'';
   if(!state.shortOrig)state.shortOrig={};if(!state.shortManual)state.shortManual={};
-  if(state.shortOrig[k]){setShift(emp,d,state.shortOrig[k]);delete state.shortOrig[k];delete state.shortManual[k];}
+  if(state.shortOrig[k]){if(state.shortOrig[k]!=='OFF')setShift(emp,d,state.shortOrig[k]);delete state.shortOrig[k];delete state.shortManual[k];}
   else{
-    const cur=getShift(emp,d),sl=shortLabelOf(lbl(cur));
+    const cur=getShift(emp,d);
+    if(cur==='OFF'){state.shortOrig[k]='OFF';state.shortManual[k]=true;state.popup=null;saveToCloud();render();return;}
+    const sl=shortLabelOf(lbl(cur));
     if(!sl){showToast('⚠️ למשמרת הזו אין שעות לקצר');return;}
     let nk=shiftKeyByLabel(sl,false);if(!nk){nk=shiftKeyByLabel(sl,true);saveShiftsToCloud();}
     state.shortOrig[k]=cur;state.shortManual[k]=true;setShift(emp,d,nk);
@@ -1815,7 +1817,7 @@ window.exportShortExcel=async function(){
     let ht=0,hh=0;weeks.forEach(w=>w.forEach(({d,wd})=>{if(wd===2&&isHome(e.name,d))ht++;if(wd===4&&isHome(e.name,d))hh++;}));
     const ds=getDays().filter(({d})=>isShortDay(e.name,d)).map(({d})=>d);
     sum.push([e.name,e.role||'',WDN[v],ht,hh,ds.length,ds.map(d=>`${d}/${m+1}`).join(', '),(gaps[e.name]||[]).map(x=>`${x.from}-${x.to}/${m+1}`).join(', ')]);
-    ds.forEach(d=>det.push([e.name,e.role||'',dstr(d),WDN[ilWD(y,m,d)],lbl(state.shortOrig[e.name+'|'+d]),lbl(getShift(e.name,d)),isHome(e.name,d)?'כן':'']));
+    ds.forEach(d=>det.push([e.name,e.role||'',dstr(d),WDN[ilWD(y,m,d)],lbl(state.shortOrig[e.name+'|'+d]),state.shortOrig[e.name+'|'+d]==='OFF'?'חופש — 8 שעות':lbl(getShift(e.name,d)),isHome(e.name,d)?'כן':'']));
   });
   sum.push([],['סה״כ שלישי',cT],['סה״כ חמישי',cH]);
   const wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};
@@ -1868,7 +1870,7 @@ window.planShortDays=function(){
   });
   function hasAnyHome(n){return weeks.some(w=>w.some(x=>(x.wd===2||x.wd===4)&&isHome(n,x.d)));}
   // 3. מקצרים — בכל שבוע: היום הקבוע; אם בו חופש/משמרת בלי שעות — היום השני (שלישי↔חמישי), גם אם זה יום בית
-  const skipped={},swapped={};let added=false;
+  const skipped={},swapped={},vac={};let added=false;
   const tryShort=(n,d)=>{
     const k=n+'|'+d,cur=sched[k]||'';
     if(!isWorkingShift(cur)) return false;
@@ -1885,12 +1887,15 @@ window.planShortDays=function(){
       if(!main) return; // היום הקבוע בחודש אחר
       if(tryShort(e.name,main.d)) return;
       if(isWorkingShift(sched[e.name+'|'+main.d]||'')) (skipped[e.name]=skipped[e.name]||[]).push(main.d);
-      if(alt&&tryShort(e.name,alt.d)) (swapped[e.name]=swapped[e.name]||[]).push(alt.d);
+      if(alt&&tryShort(e.name,alt.d)){(swapped[e.name]=swapped[e.name]||[]).push(alt.d);return;}
+      // אין יום לקצר — אם הוא בחופש, מסמנים ✂️ על יום החופש (המשמרת לא משתנה) כדי שידווח 8 שעות חופש
+      const off=[main,alt].find(x=>x&&(sched[e.name+'|'+x.d]||'')==='OFF');
+      if(off){orig[e.name+'|'+off.d]='OFF';(vac[e.name]=vac[e.name]||[]).push(off.d);}
     });
   });
   const changes=[];
   Object.keys(sched).forEach(key=>{if((state.schedule[key]||'')!==sched[key]){const [n,d]=key.split('|');changes.push({n,d:+d,from:state.schedule[key]||'',to:sched[key]});}});
-  state.shortProposal={sched,orig,pick,why,skipped,swapped,changes,added,cnt,keepMan,gaps:shortGaps(sched,orig,pick)};
+  state.shortProposal={sched,orig,pick,why,skipped,swapped,vac,changes,added,cnt,keepMan,gaps:shortGaps(sched,orig,pick)};
   render();
 };
 window.approveShort=function(){
@@ -1911,7 +1916,7 @@ function buildShortPreview(){
   return `<div class="wfhv-overlay" onclick="if(event.target===this)cancelShort()"><div class="wfhv-box" style="border-top-color:#00695c">
     <h3 style="color:#00695c">✂️ יום מקוצר — ${MONTHS[state.month]} ${state.year}</h3>
     <div class="wfhv-sum">שלישי: <b>${pr.cnt[2]}</b> עובדים · חמישי: <b>${pr.cnt[4]}</b> עובדים · <b>${pr.changes.length}</b> משמרות ישתנו. חופש, מילואים, מחלה וסבב לא נדרסים.</div>
-    <div class="wfhv-list">${names.map(n=>`<div class="wfhv-row"><b>${n}</b><span><b>${pr.pick[n]===2?'שלישי':'חמישי'}</b> · ${pr.why[n]}${pr.swapped[n]?` · <span style="color:#00695c">הוחלף ליום השני ב-${pr.swapped[n].join(', ')}</span>`:''}${chN[n]?` · ${chN[n].map(c=>`${c.d}: ${lbl(c.from)}→${lbl(c.to)}`).join(' · ')}`:''}</span></div>`).join('')}</div>
+    <div class="wfhv-list">${names.map(n=>`<div class="wfhv-row"><b>${n}</b><span><b>${pr.pick[n]===2?'שלישי':'חמישי'}</b> · ${pr.why[n]}${pr.swapped[n]?` · <span style="color:#00695c">הוחלף ליום השני ב-${pr.swapped[n].join(', ')}</span>`:''}${pr.vac[n]?` · <span style="color:#6a1b9a">✂️ על יום חופש (8 שעות חופש) ב-${pr.vac[n].join(', ')}</span>`:''}${chN[n]?` · ${chN[n].map(c=>`${c.d}: ${lbl(c.from)}→${lbl(c.to)}`).join(' · ')}`:''}</span></div>`).join('')}</div>
     ${Object.keys(pr.gaps).length?`<div class="wfhv-sum" style="background:#fff3e0;border-color:#ffcc80;color:#bf360c">⚠️ <b>שבועות בלי יום מקוצר</b> — אחרי האישור פתח את התא של היום המתאים ולחץ "✂️ סמן כיום מקוצר":
       ${Object.entries(pr.gaps).map(([n,g])=>`<div style="margin-top:4px"><b>${n}</b>: ${g.map(x=>`שבוע ${x.from}–${x.to} (${x.why})`).join(' · ')}</div>`).join('')}</div>`:`<div class="wfhv-ok">✓ לכל עובד יש יום מקוצר בכל שבוע שהוא עובד בו</div>`}
     <div class="wfhv-act">
@@ -2519,6 +2524,7 @@ function buildPopup(){
       <div style="font-size:10px;color:#888;margin-top:4px">רק בימים שהעובד כבר עובד בהם. חופש, מילואים, מחלה וסבב לא נדרסים.</div>`:''}
     </div>`;})()}
     ${isShortDay(emp,d)?`<div class="wfh-toggle">✂️ <b style="color:#00695c">יום מקוצר</b> <span class="wfh-hint">רגילה: ${(SHIFTS.find(s=>s.key===state.shortOrig[emp+'|'+d])||{}).label||''}</span> <button onclick="toggleShortDay('${emp.replace(/'/g,"\\'")}',${d})">בטל יום מקוצר</button></div>`
+      :cur==='OFF'?`<div class="wfh-toggle">✂️ <button onclick="toggleShortDay('${emp.replace(/'/g,"\\'")}',${d})">סמן כיום מקוצר (8 שעות חופש)</button></div>`
       :isWorkingShift(cur)&&shortLabelOf((SHIFTS.find(s=>s.key===cur)||{}).label)?`<div class="wfh-toggle">✂️ <button onclick="toggleShortDay('${emp.replace(/'/g,"\\'")}',${d})">סמן כיום מקוצר (${shortLabelOf((SHIFTS.find(s=>s.key===cur)||{}).label)})</button></div>`:''}
     <div style="margin:10px 0 4px;font-size:12px;color:#555">📝 הערה לעובד על יום זה:</div>
     <input type="text" id="cell-note-inp" value="${note}" placeholder="למשל: להגיע מוקדם, החלפה עם..." style="width:100%;padding:7px 10px;font-size:12px;border:1px solid #d0d7e8;border-radius:8px;font-family:inherit;margin-bottom:12px" oninput="window._liveNoteCell(this.value)">
@@ -3080,7 +3086,7 @@ function buildEmpView(){
             <div style="font-size:13px;font-weight:800;color:${isToday?'var(--dhl-red)':'var(--dhl-dark)'}">${DAYS_FULL[wd]}</div>
             <div style="font-size:11px;color:#888">${d} ${MONTHS_HE[state.month]}${isToday?' ← היום':''}</div>
           </div>
-          <div style="flex:1;padding:0 12px">${wfhMarkShow()&&isHome(state.personalEmp,d)?`<div style="font-size:11px;color:#1f4e79;font-weight:700">🏠 עבודה מהבית</div>`:''}${isShortDay(state.personalEmp,d)?`<div style="font-size:11px;color:#00695c;font-weight:700">✂️ יום מקוצר (8 שעות)</div>`:''}${cn?`<div style="font-size:11px;color:#888">📝 ${cn}</div>`:''}</div>
+          <div style="flex:1;padding:0 12px">${wfhMarkShow()&&isHome(state.personalEmp,d)?`<div style="font-size:11px;color:#1f4e79;font-weight:700">🏠 עבודה מהבית</div>`:''}${isShortDay(state.personalEmp,d)?`<div style="font-size:11px;color:#00695c;font-weight:700">✂️ ${state.shortOrig[state.personalEmp+'|'+d]==='OFF'?'יום מקוצר — לדווח 8 שעות חופש':'יום מקוצר (8 שעות)'}</div>`:''}${cn?`<div style="font-size:11px;color:#888">📝 ${cn}</div>`:''}</div>
           <div>${si.key?`<div class="cell-inner ${si.cls}" style="height:32px;border-radius:3px;padding:0 12px;font-size:13px;font-weight:800;display:inline-flex;align-items:center;${si.bg?`background:${si.bg};color:${si.txt};`:''}">${si.label}</div>`:`<div style="color:#ccc;font-size:13px">—</div>`}</div>
         </div>`;
       }).join('')}
@@ -3102,7 +3108,7 @@ function buildEmpView(){
             <div style="font-size:13px;font-weight:800;color:${isToday?'var(--dhl-red)':'var(--dhl-dark)'}">${DAYS_FULL[wd]} ${d}</div>
             ${isToday?`<div style="font-size:10px;color:var(--dhl-red);font-weight:700">← היום</div>`:''}
           </div>
-          <div style="flex:1;padding:0 12px">${wfhMarkShow()&&isHome(state.personalEmp,d)?`<div style="font-size:11px;color:#1f4e79;font-weight:700">🏠 עבודה מהבית</div>`:''}${isShortDay(state.personalEmp,d)?`<div style="font-size:11px;color:#00695c;font-weight:700">✂️ יום מקוצר (8 שעות)</div>`:''}${cn?`<div style="font-size:11px;color:#888">📝 ${cn}</div>`:''}</div>
+          <div style="flex:1;padding:0 12px">${wfhMarkShow()&&isHome(state.personalEmp,d)?`<div style="font-size:11px;color:#1f4e79;font-weight:700">🏠 עבודה מהבית</div>`:''}${isShortDay(state.personalEmp,d)?`<div style="font-size:11px;color:#00695c;font-weight:700">✂️ ${state.shortOrig[state.personalEmp+'|'+d]==='OFF'?'יום מקוצר — לדווח 8 שעות חופש':'יום מקוצר (8 שעות)'}</div>`:''}${cn?`<div style="font-size:11px;color:#888">📝 ${cn}</div>`:''}</div>
           <div>${si.key?`<div class="cell-inner ${si.cls}" style="height:28px;border-radius:3px;padding:0 10px;font-size:12px;font-weight:800;display:inline-flex;align-items:center;${si.bg?`background:${si.bg};color:${si.txt};`:''}">${si.label}</div>`:''}</div>
         </div>`;
       }).join('')}
