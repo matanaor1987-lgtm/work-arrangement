@@ -1758,6 +1758,36 @@ function shortBadge(name){
   return `<span title="יום מקוצר (8 שעות): כל ${dn} בחודש" style="display:inline-block;margin-right:5px;padding:0 5px;border-radius:8px;background:#e0f2f1;color:#00695c;border:1px solid #a5d6c8;font-size:10px;font-weight:800;line-height:15px;white-space:nowrap">✂️ ${v===2?'ג׳':'ה׳'}</span>`;
 }
 function isShortDay(name,d){return !!(state.shortOrig||{})[name+'|'+d];}
+// ===== דוח Excel חודשי — ימים מקוצרים =====
+function loadXlsxLib(){
+  if(window.XLSX) return Promise.resolve(window.XLSX);
+  return new Promise((res,rej)=>{const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';sc.onload=()=>res(window.XLSX);sc.onerror=()=>rej(new Error('load'));document.head.appendChild(sc);});
+}
+window.exportShortExcel=async function(){
+  let X;try{X=await loadXlsxLib();}catch(e){showToast('⚠️ לא הצלחתי לטעון את רכיב האקסל — בדוק חיבור');return;}
+  const lbl=k=>(SHIFTS.find(x=>x.key===k)||{}).label||'';
+  const WDN=['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
+  const y=state.year,m=state.month,mm=String(m+1).padStart(2,'0');
+  const dstr=d=>`${String(d).padStart(2,'0')}/${mm}/${y}`;
+  const weeks=getWeeks();
+  const sum=[[`ימים מקוצרים (8 שעות) — ${MONTHS[m]} ${y}`],[],['עובד','תפקיד','יום מקוצר','ימי בית בשלישי','ימי בית בחמישי','מספר ימים מקוצרים','תאריכים']];
+  const det=[['עובד','תפקיד','תאריך','יום','משמרת רגילה','משמרת מקוצרת','מהבית']];
+  let cT=0,cH=0;
+  employees.forEach(e=>{
+    const v=(state.shortDays||{})[e.name];if(!v) return;
+    v===2?cT++:cH++;
+    let ht=0,hh=0;weeks.forEach(w=>w.forEach(({d,wd})=>{if(wd===2&&isHome(e.name,d))ht++;if(wd===4&&isHome(e.name,d))hh++;}));
+    const ds=getDays().filter(({d})=>isShortDay(e.name,d)).map(({d})=>d);
+    sum.push([e.name,e.role||'',WDN[v],ht,hh,ds.length,ds.map(d=>`${d}/${m+1}`).join(', ')]);
+    ds.forEach(d=>det.push([e.name,e.role||'',dstr(d),WDN[ilWD(y,m,d)],lbl(state.shortOrig[e.name+'|'+d]),lbl(getShift(e.name,d)),isHome(e.name,d)?'כן':'']));
+  });
+  sum.push([],['סה״כ שלישי',cT],['סה״כ חמישי',cH]);
+  const wb=X.utils.book_new();wb.Workbook={Views:[{RTL:true}]};
+  const ws1=X.utils.aoa_to_sheet(sum);ws1['!cols']=[{wch:16},{wch:12},{wch:11},{wch:14},{wch:14},{wch:17},{wch:32}];ws1['!merges']=[{s:{r:0,c:0},e:{r:0,c:6}}];
+  const ws2=X.utils.aoa_to_sheet(det);ws2['!cols']=[{wch:16},{wch:12},{wch:12},{wch:9},{wch:14},{wch:15},{wch:8}];ws2['!autofilter']={ref:`A1:G${det.length}`};
+  X.utils.book_append_sheet(wb,ws1,'סיכום');X.utils.book_append_sheet(wb,ws2,'פירוט');
+  X.writeFile(wb,`ימים מקוצרים ${mm}-${y}.xlsx`);
+};
 function shortLabelOf(lbl){
   const m=/^(\d{1,2})-(\d{1,2})$/.exec(String(lbl||'').trim());
   if(!m) return null;
@@ -2288,6 +2318,7 @@ function buildNoteBar(days){
     <button onclick="planSabDays()" style="background:#fce4ec;color:#880e4f;border-color:#f1b5cb;margin-right:8px" title="מומלץ להריץ לפני משמרות הבוקר">🔁 שבץ סבבים</button>
     <button onclick="planEarlyShifts()" style="background:#ede7f6;color:#4527a0;border-color:#c5b8e6;margin-right:8px">🌅 שבץ משמרות בוקר</button>
     <button onclick="planShortDays()" style="background:#e0f2f1;color:#00695c;border-color:#a5d6c8;margin-right:8px" title="להריץ אחרון — אחרי חלוקת ימי הבית">✂️ יום מקוצר</button>
+    ${Object.keys(state.shortDays||{}).length?`<button onclick="exportShortExcel()" style="background:#e8f5e9;color:#1b5e20;border-color:#a5d6a7;margin-right:8px" title="דוח ימים מקוצרים לחודש המוצג">📥 דוח מקוצר (Excel)</button>`:''}
   </div>`;}
 
 function getWeekIndex(d){
