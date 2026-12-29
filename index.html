@@ -1028,7 +1028,31 @@ function applyMonthPatches(){
     saveEmployeesToCloud();
     if(n){saveToCloud();showToast(`✓ ${p.emp}: ${p.label} ב-${n} ימים`);}
   });
+  // החלפת משמרת לכל העובדים בחודש — דגל ב-patches/<id> כדי שירוץ פעם אחת בלבד
+  REPLACE_PATCHES.forEach(async p=>{
+    if(state.year!==p.y||state.month!==p.m||_patchBusy[p.id]) return;
+    _patchBusy[p.id]=true;
+    try{
+      const done=(await get(ref(db,'patches/'+p.id))).val();
+      if(done||state.year!==p.y||state.month!==p.m) return;
+      const from=shiftKeyByLabel(p.from,false);
+      if(from){
+        const had=!!shiftKeyByLabel(p.to,false);
+        const to=shiftKeyByLabel(p.to,true);
+        if(!had) saveShiftsToCloud();
+        let n=0;
+        Object.keys(state.schedule).forEach(k=>{if(state.schedule[k]===from){state.schedule[k]=to;n++;}});
+        if(n){saveToCloud();showToast(`✓ ${p.from} → ${p.to}: ${n} משמרות`);render();}
+      }
+      await set(ref(db,'patches/'+p.id),true);
+    }catch(e){_patchBusy[p.id]=false;}
+  });
 }
+// ינואר 2027: כל משמרות 05-13 הופכות ל-05-14
+const REPLACE_PATCHES=[{id:'r_0513_0514_2027_0',y:2027,m:0,from:'05-13',to:'05-14'}];
+const _patchBusy={};
+// חודשים שבהם גם בשלישי משמרת הבוקר היא 05-14
+const TUE_0514_MONTHS=['2027_0'];
 function applyWfhPresets(){
   if(state.mode!=='admin'||!db) return;
   let ch=false;
@@ -1574,7 +1598,7 @@ window.planEarlyShifts=async function(){
   const get=(n,d)=>sched[n+'|'+d]||'';
   const isProt=k=>PROTECTED_SHIFTS.includes(k);
   const isE=k=>k==='__05-14'||k==='__05-13'||isEarlyLabel(k);
-  const earlyKey=d=>ilWD(state.year,state.month,d)===2?K13:K14;
+  const earlyKey=d=>ilWD(state.year,state.month,d)===2&&!TUE_0514_MONTHS.includes(state.year+'_'+state.month)?K13:K14;
   const days=getDays().filter(({wd})=>wd>=1&&wd<=4);
   // 1) קבועים
   days.forEach(({d,wd})=>{
