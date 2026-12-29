@@ -1867,24 +1867,30 @@ window.planShortDays=function(){
     pick[n]=v;cnt[v]++;why[n]=hasAnyHome(n)?'תיקו — הוגרל':'אין יום בית בשלישי/חמישי — הוגרל';
   });
   function hasAnyHome(n){return weeks.some(w=>w.some(x=>(x.wd===2||x.wd===4)&&isHome(n,x.d)));}
-  // 3. מקצרים
-  const skipped={};let added=false;
+  // 3. מקצרים — בכל שבוע: היום הקבוע; אם בו חופש/משמרת בלי שעות — היום השני (שלישי↔חמישי), גם אם זה יום בית
+  const skipped={},swapped={};let added=false;
+  const tryShort=(n,d)=>{
+    const k=n+'|'+d,cur=sched[k]||'';
+    if(!isWorkingShift(cur)) return false;
+    const sl=shortLabelOf(lbl(cur));if(!sl) return false;
+    let nk=shiftKeyByLabel(sl,false);
+    if(!nk){nk=shiftKeyByLabel(sl,true);added=true;}
+    orig[k]=cur;sched[k]=nk;return true;
+  };
   employees.forEach(e=>{
-    getDays().filter(({wd})=>wd===pick[e.name]).forEach(({d})=>{
-      const k=e.name+'|'+d,cur=sched[k]||'';
-      if(!isWorkingShift(cur)||orig[k]) return;
-      const w=getWeeks().find(w=>w.some(x=>x.d===d));
-      if(w&&w.some(x=>keepMan[e.name+'|'+x.d])) return; // כבר יש יום מקוצר ידני בשבוע הזה
-      const sl=shortLabelOf(lbl(cur));
-      if(!sl){(skipped[e.name]=skipped[e.name]||[]).push(d);return;}
-      let nk=shiftKeyByLabel(sl,false);
-      if(!nk){nk=shiftKeyByLabel(sl,true);added=true;}
-      orig[k]=cur;sched[k]=nk;
+    const v=pick[e.name];if(!v) return;
+    weeks.forEach(w=>{
+      if(w.some(x=>orig[e.name+'|'+x.d])) return; // כבר יש יום מקוצר (ידני) בשבוע
+      const main=w.find(x=>x.wd===v),alt=w.find(x=>x.wd===(v===2?4:2));
+      if(!main) return; // היום הקבוע בחודש אחר
+      if(tryShort(e.name,main.d)) return;
+      if(isWorkingShift(sched[e.name+'|'+main.d]||'')) (skipped[e.name]=skipped[e.name]||[]).push(main.d);
+      if(alt&&tryShort(e.name,alt.d)) (swapped[e.name]=swapped[e.name]||[]).push(alt.d);
     });
   });
   const changes=[];
   Object.keys(sched).forEach(key=>{if((state.schedule[key]||'')!==sched[key]){const [n,d]=key.split('|');changes.push({n,d:+d,from:state.schedule[key]||'',to:sched[key]});}});
-  state.shortProposal={sched,orig,pick,why,skipped,changes,added,cnt,keepMan,gaps:shortGaps(sched,orig,pick)};
+  state.shortProposal={sched,orig,pick,why,skipped,swapped,changes,added,cnt,keepMan,gaps:shortGaps(sched,orig,pick)};
   render();
 };
 window.approveShort=function(){
@@ -1905,7 +1911,7 @@ function buildShortPreview(){
   return `<div class="wfhv-overlay" onclick="if(event.target===this)cancelShort()"><div class="wfhv-box" style="border-top-color:#00695c">
     <h3 style="color:#00695c">✂️ יום מקוצר — ${MONTHS[state.month]} ${state.year}</h3>
     <div class="wfhv-sum">שלישי: <b>${pr.cnt[2]}</b> עובדים · חמישי: <b>${pr.cnt[4]}</b> עובדים · <b>${pr.changes.length}</b> משמרות ישתנו. חופש, מילואים, מחלה וסבב לא נדרסים.</div>
-    <div class="wfhv-list">${names.map(n=>`<div class="wfhv-row"><b>${n}</b><span><b>${pr.pick[n]===2?'שלישי':'חמישי'}</b> · ${pr.why[n]}${chN[n]?` · ${chN[n].map(c=>`${c.d}: ${lbl(c.from)}→${lbl(c.to)}`).join(' · ')}`:''}</span></div>`).join('')}</div>
+    <div class="wfhv-list">${names.map(n=>`<div class="wfhv-row"><b>${n}</b><span><b>${pr.pick[n]===2?'שלישי':'חמישי'}</b> · ${pr.why[n]}${pr.swapped[n]?` · <span style="color:#00695c">הוחלף ליום השני ב-${pr.swapped[n].join(', ')}</span>`:''}${chN[n]?` · ${chN[n].map(c=>`${c.d}: ${lbl(c.from)}→${lbl(c.to)}`).join(' · ')}`:''}</span></div>`).join('')}</div>
     ${Object.keys(pr.gaps).length?`<div class="wfhv-sum" style="background:#fff3e0;border-color:#ffcc80;color:#bf360c">⚠️ <b>שבועות בלי יום מקוצר</b> — אחרי האישור פתח את התא של היום המתאים ולחץ "✂️ סמן כיום מקוצר":
       ${Object.entries(pr.gaps).map(([n,g])=>`<div style="margin-top:4px"><b>${n}</b>: ${g.map(x=>`שבוע ${x.from}–${x.to} (${x.why})`).join(' · ')}</div>`).join('')}</div>`:`<div class="wfhv-ok">✓ לכל עובד יש יום מקוצר בכל שבוע שהוא עובד בו</div>`}
     <div class="wfhv-act">
